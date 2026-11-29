@@ -1,0 +1,864 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Saiyan Showdown</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bangers&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; height: 100%; background: #07040f; overflow: hidden; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  #ui { position: fixed; right: 16px; bottom: 16px; display: flex; gap: 8px; z-index: 2; }
+  #ui button {
+    font: 600 13px system-ui, sans-serif; color: #fff; cursor: pointer;
+    background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.28);
+    border-radius: 8px; padding: 8px 12px; backdrop-filter: blur(4px);
+  }
+  #ui button:hover { background: rgba(255,255,255,.24); }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="ui">
+  <button id="snd">🔇 Sound: off</button>
+  <button id="pause">⏸ Pause</button>
+  <button id="rst">↻ Replay</button>
+</div>
+<script>
+/* ==========================================================================
+   SAIYAN SHOWDOWN — a Dragon Ball Z–inspired animation in plain JavaScript.
+   Everything (sky, fighters, aura, beams, explosion, sound) is drawn/synthesized
+   with code on a single <canvas>. No images, no libraries.
+
+   Storyline (seconds):
+     0–2    Title, a quiet wasteland at dusk
+     2–8    Power-up: aura grows, rocks float, scouter counts up
+     8      Transformation! Golden hair, "IT'S OVER 9000!!!"
+     10.6   Rival drops from the sky, both charge energy balls
+     13     Beams fire and collide — beam struggle
+     17.3   Hero goes FULL POWER and pushes the clash back
+     19.5   Massive explosion
+     22     To be continued...  (then it loops)
+   ========================================================================== */
+
+// ---------- Canvas & world setup ----------
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const WW = 1600, WH = 900;          // virtual "world" size
+const GROUND = 700;                  // where the fighters stand
+const HORIZON = GROUND - 35;         // where the sky meets the land
+let W, H, DPR, S, OX, OY;
+
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  S = Math.min(W / WW, H / WH);
+  OX = (W - WW * S) / 2; OY = (H - WH * S) / 2;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- Small math helpers ----------
+const rand  = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp  = (a, b, t) => a + (b - a) * t;
+const ease  = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const seg   = (t, a, b) => clamp((t - a) / (b - a), 0, 1);   // progress of t through [a,b]
+const mix   = (c1, c2, t) => [lerp(c1[0], c2[0], t), lerp(c1[1], c2[1], t), lerp(c1[2], c2[2], t)];
+const rgba  = (c, a) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`;
+const pick  = arr => arr[(Math.random() * arr.length) | 0];
+
+// ---------- Timeline ----------
+const T = {
+  charge: 2, transform: 8, ball: 10.6, rivalIn: 10.6, fire: 13, clash: 13.45,
+  rally: 17.3, push: 18.4, boom: 19.5, calm: 20.6, end: 22, loop: 25.5
+};
+
+const HERO_X = 420, RIVAL_X = 1190;
+const HERO_S = 1.35, RIVAL_S = 1.45;
+const BLUE = [90, 170, 255], GOLD = [255, 205, 60], PALE = [170, 210, 255],
+      PURPLE = [200, 70, 255], WHITE = [255, 255, 255], ORANGE = [255, 140, 50];
+
+// Camera keyframes: [time, x, y, zoom]
+const CAM = [
+  [0, 800, 450, 1.0], [2.0, 470, 560, 1.55], [7.9, 450, 545, 1.85], [8.6, 450, 540, 1.6],
+  [10.4, 450, 550, 1.5], [11.6, 800, 470, 1.0], [13.0, 800, 500, 1.02], [15.0, 730, 520, 1.15],
+  [17.2, 690, 520, 1.2], [18.4, 800, 500, 1.05], [19.5, 1000, 480, 1.0], [21.0, 820, 460, 0.95],
+  [25.5, 800, 450, 1.0]
+];
+function camAt(t) {
+  let i = 0;
+  while (i < CAM.length - 2 && t >= CAM[i + 1][0]) i++;
+  const a = CAM[i], b = CAM[i + 1], k = ease(seg(t, a[0], b[0]));
+  return [lerp(a[1], b[1], k), lerp(a[2], b[2], k), lerp(a[3], b[3], k)];
+}
+
+// ---------- Poses (local coords, feet at 0,0, facing +x) ----------
+// f=foot k=knee e=elbow h=hand, L=back side, R=front side
+const POSES = {
+  stand: { fL:[-30,0], kL:[-24,-46], fR:[30,0], kR:[26,-46], hip:[0,-92], neck:[2,-150], head:[4,-170],
+           eL:[-14,-120], hL:[-18,-94], eR:[18,-120], hR:[22,-94] },
+  power: { fL:[-50,0], kL:[-46,-42], fR:[50,0], kR:[48,-42], hip:[0,-80], neck:[0,-138], head:[-2,-159],
+           eL:[-38,-112], hL:[-30,-86], eR:[38,-112], hR:[30,-86] },
+  cup:   { fL:[-52,0], kL:[-40,-42], fR:[42,0], kR:[46,-44], hip:[-4,-82], neck:[-10,-138], head:[-6,-160],
+           eL:[-30,-116], hL:[-40,-100], eR:[-24,-112], hR:[-36,-97] },
+  fire:  { fL:[-58,0], kL:[-44,-40], fR:[40,0], kR:[46,-44], hip:[-4,-82], neck:[4,-138], head:[8,-158],
+           eL:[32,-134], hL:[60,-133], eR:[34,-140], hR:[62,-138] }
+};
+const HERO_KEYS  = [[0, 'stand'], [T.charge, 'power'], [T.ball, 'cup'], [T.fire, 'fire'], [T.calm, 'stand']];
+const RIVAL_KEYS = [[0, 'cup'], [T.fire, 'fire']];
+
+function poseAt(keys, t) {
+  let i = 0;
+  while (i < keys.length - 1 && t >= keys[i + 1][0]) i++;
+  const cur = POSES[keys[i][1]];
+  if (i === 0) return cur;
+  const prev = POSES[keys[i - 1][1]], b = ease(seg(t, keys[i][0], keys[i][0] + 0.3));
+  const out = {};
+  for (const j in cur) out[j] = [lerp(prev[j][0], cur[j][0], b), lerp(prev[j][1], cur[j][1], b)];
+  return out;
+}
+
+// ---------- Static scenery ----------
+const stars = Array.from({ length: 200 }, () => ({ x: Math.random(), y: Math.random() * 0.75, r: rand(0.3, 1.6), tw: rand(0, 6) }));
+function makeMesas(hMin, hMax) {
+  const arr = []; let x = -1500;
+  while (x < 3100) {
+    const w = rand(120, 380);
+    arr.push({ x, w, h: rand(hMin, hMax), sl: rand(15, 60), j: rand(-12, 12) });
+    x += w * rand(0.55, 1.1);
+  }
+  return arr;
+}
+const mesasFar = makeMesas(70, 200), mesasNear = makeMesas(25, 100);
+const pebbles = Array.from({ length: 160 }, () => ({ x: rand(-1200, 2800), y: rand(HORIZON + 8, 980), r: rand(2, 9) }));
+const cracks = Array.from({ length: 10 }, (_, i) => {
+  const dir = i < 5 ? -1 : 1, dy = rand(4, 40), len = rand(120, 320), pts = [[0, 0]];
+  let x = 0, y = 0;
+  for (let k = 1; k <= 7; k++) { x += dir * len / 7 * rand(0.7, 1.3); y += dy / 7 * rand(0.3, 1.8) + rand(-3, 3); pts.push([x, y]); }
+  return pts;
+});
+const scouterCracks = Array.from({ length: 7 }, () => ({ a: rand(0, Math.PI * 2), l: rand(0.3, 0.9) }));
+
+// ---------- Dynamic state ----------
+let time = 0, particles = [], rocks = [], fired = {}, impulse = 0, flash = 0, flashColor = WHITE;
+let cam = { x: 800, y: 450, z: 1 }, shX = 0, shY = 0, paused = false;
+
+function makeRocks() {
+  rocks = Array.from({ length: 14 }, () => {
+    const r = rand(7, 24), n = 7;
+    let x = HERO_X + rand(-330, 330);
+    if (Math.abs(x - HERO_X) < 70) x += 140 * Math.sign(x - HERO_X || 1);
+    return {
+      x, y: GROUND + rand(4, 55), r, rot: rand(0, 6), vr: rand(-1, 1), lift: rand(3, 7.2),
+      hover: GROUND - rand(80, 360), ph: rand(0, 6), vx: 0, vy: 0, flying: false,
+      verts: Array.from({ length: n }, (_, k) => { const a = k / n * Math.PI * 2, rr = r * rand(0.65, 1.1); return [Math.cos(a) * rr, Math.sin(a) * rr]; })
+    };
+  });
+}
+function reset() { time = 0; particles = []; fired = {}; impulse = 0; flash = 0; makeRocks(); }
+reset();
+
+function once(name, t, fn) { if (time >= t && !fired[name]) { fired[name] = true; fn(); } }
+
+// ---------- Particles ----------
+function P(o) {
+  if (particles.length > 2600) return;
+  const p = Object.assign({ vx: 0, vy: 0, life: 1, size: 4, color: WHITE, alpha: 1, add: true, front: false,
+                            drag: 0, grav: 0, kind: 'dot', rot: 0, vr: 0, floor: 1e9 }, o);
+  p.max = p.life; particles.push(p);
+}
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.life -= dt;
+    if (p.life <= 0) { particles[i] = particles[particles.length - 1]; particles.pop(); continue; }
+    const d = Math.max(0, 1 - p.drag * dt);
+    p.vx *= d; p.vy = p.vy * d + p.grav * dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+    if (p.y > p.floor && p.vy > 0) { p.y = p.floor; p.vy *= -0.3; p.vx *= 0.6; p.vr *= 0.5; }
+  }
+}
+function drawParticles(additive, front) {
+  ctx.globalCompositeOperation = additive ? 'lighter' : 'source-over';
+  for (const p of particles) {
+    if (p.add !== additive || (additive && p.front !== front)) continue;
+    const k = p.life / p.max;
+    if (p.kind === 'dot') {
+      ctx.fillStyle = rgba(p.color, p.alpha * k);
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.size * (0.35 + 0.65 * k)), 0, 6.283); ctx.fill();
+    } else if (p.kind === 'spark') {
+      ctx.strokeStyle = rgba(p.color, Math.min(1, k * 1.5) * p.alpha); ctx.lineWidth = p.size;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 0.035, p.y - p.vy * 0.035); ctx.stroke();
+    } else if (p.kind === 'smoke') {
+      ctx.fillStyle = rgba(p.color, p.alpha * k);
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (1 + (1 - k) * 1.6), 0, 6.283); ctx.fill();
+    } else if (p.kind === 'debris') {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+      ctx.fillStyle = rgba(p.color, Math.min(1, k * 3)); ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.7);
+      ctx.restore();
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ---------- Fighters ----------
+function heroAura(t) {
+  if (t < T.charge) return 0;
+  if (t < T.transform) return 0.15 + 0.85 * Math.pow(seg(t, T.charge, T.transform), 1.4);
+  if (t < T.ball) return 1.3 - 0.3 * seg(t, T.transform, T.transform + 1);
+  if (t < T.boom) return t > T.rally ? 1.0 : 0.75;
+  return lerp(0.75, 0.22, seg(t, T.boom, T.end));
+}
+function getFighters() {
+  const tremble = (time > T.charge && time < T.ball) ? heroAura(time) * 1.6 : 0;
+  const hero = { kind: 'hero', x: HERO_X + (Math.random() - .5) * tremble * 2, y: GROUND, s: HERO_S, face: 1,
+                 pose: poseAt(HERO_KEYS, time), gold: ease(seg(time, T.transform - 0.05, T.transform + 0.25)),
+                 aura: heroAura(time), auraCol: time < T.transform ? PALE : GOLD, visible: true };
+  const p = seg(time, T.rivalIn, T.rivalIn + 0.9);
+  const rival = { kind: 'rival', x: RIVAL_X, y: GROUND - 720 * (1 - p * p), s: RIVAL_S, face: -1,
+                  pose: poseAt(RIVAL_KEYS, time), gold: 0, aura: 0.6, auraCol: PURPLE,
+                  visible: time >= T.rivalIn && time < T.boom + 0.12 };
+  return { hero, rival };
+}
+const wp = (f, j) => [f.x + j[0] * f.s * f.face, f.y + j[1] * f.s];
+const handsMid = f => { const p = f.pose; return wp(f, [(p.hL[0] + p.hR[0]) / 2 + 7, (p.hL[1] + p.hR[1]) / 2]); };
+
+const HAIR_BASE = [[-0.9, 20], [-0.5, 26], [-0.15, 30], [0.25, 32], [0.6, 30], [0.95, 26], [1.3, 22], [1.7, 16]];
+const HAIR_GOLD = [[-0.55, 30], [-0.28, 42], [0, 48], [0.28, 46], [0.55, 42], [0.85, 35], [1.15, 28], [1.5, 20]];
+
+function hairPath(head, g) {
+  const r = 15;
+  ctx.beginPath();
+  for (let i = 0; i < HAIR_BASE.length; i++) {
+    const a = lerp(HAIR_BASE[i][0], HAIR_GOLD[i][0], g) + Math.sin(time * 25 + i) * 0.04 * g;
+    const len = lerp(HAIR_BASE[i][1], HAIR_GOLD[i][1], g) * (1 + Math.sin(time * 31 + i * 2) * 0.05 * g);
+    const dx = -Math.sin(a), dy = -Math.cos(a), px = -dy, py = dx;
+    const bx = head[0] + dx * r * 0.5, by = head[1] + dy * r * 0.5;
+    ctx.moveTo(bx + px * 8, by + py * 8);
+    ctx.lineTo(head[0] + dx * (r + len), head[1] + dy * (r + len));
+    ctx.lineTo(bx - px * 8, by - py * 8);
+    ctx.closePath();
+  }
+  ctx.moveTo(head[0] + r + 2, head[1] - 2);
+  ctx.arc(head[0], head[1] - 2, r + 2, 0, Math.PI, true);
+}
+function hornPath(head) {
+  ctx.beginPath();
+  for (const [ox, tx, ty] of [[-4, -26, -52], [7, -4, -50]]) {
+    ctx.moveTo(head[0] + ox - 6, head[1] - 10);
+    ctx.quadraticCurveTo(head[0] + ox - 4, head[1] - 34, head[0] + tx, head[1] + ty);
+    ctx.quadraticCurveTo(head[0] + ox + 4, head[1] - 30, head[0] + ox + 6, head[1] - 10);
+    ctx.closePath();
+  }
+}
+function bodyShape(f) {
+  const p = f.pose;
+  const limb = (a, b, c, w) => { ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.lineTo(c[0], c[1]); ctx.stroke(); };
+  if (f.kind === 'rival') { // tail
+    const w = Math.sin(time * 3) * 12;
+    ctx.lineWidth = 10; ctx.beginPath(); ctx.moveTo(p.hip[0] - 6, p.hip[1] + 4);
+    ctx.bezierCurveTo(p.hip[0] - 70, p.hip[1] + 40, p.hip[0] - 125, p.hip[1] - 10 + w, p.hip[0] - 95, p.hip[1] - 62 + w);
+    ctx.stroke();
+  }
+  limb(p.hip, p.kL, p.fL, 17); limb(p.hip, p.kR, p.fR, 17);
+  ctx.lineWidth = 13;
+  for (const ft of [p.fL, p.fR]) { ctx.beginPath(); ctx.moveTo(ft[0] - 3, ft[1] - 4); ctx.lineTo(ft[0] + 13, ft[1] - 3); ctx.stroke(); }
+  const [hx, hy] = p.hip, [nx, ny] = p.neck;
+  ctx.beginPath(); ctx.moveTo(hx - 12, hy); ctx.lineTo(hx + 12, hy); ctx.lineTo(nx + 21, ny + 6); ctx.lineTo(nx - 21, ny + 6);
+  ctx.closePath(); ctx.fill(); ctx.lineWidth = 10; ctx.stroke();
+  ctx.lineWidth = 11; ctx.beginPath(); ctx.moveTo(nx, ny); ctx.lineTo(p.head[0], p.head[1]); ctx.stroke();
+  limb([nx - 9, ny + 6], p.eL, p.hL, 12); limb([nx + 9, ny + 6], p.eR, p.hR, 12);
+  for (const h of [p.hL, p.hR]) { ctx.beginPath(); ctx.arc(h[0], h[1], 8, 0, 6.283); ctx.fill(); }
+  ctx.beginPath(); ctx.arc(p.head[0], p.head[1], f.kind === 'rival' ? 16 : 15, 0, 6.283); ctx.fill();
+}
+function drawFighter(f) {
+  if (!f.visible) return;
+  const p = f.pose, body = '#0b0712';
+  ctx.save();
+  ctx.translate(f.x, f.y); ctx.scale(f.s * f.face, f.s);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.fillStyle = body; ctx.strokeStyle = body;
+  // Pass 1: silhouette with glowing rim (shadow = aura light)
+  ctx.shadowColor = rgba(f.auraCol, 0.95);
+  ctx.shadowBlur = (10 + 26 * f.aura) * S * DPR * cam.z;
+  bodyShape(f);
+  if (f.kind === 'hero') { hairPath(p.head, f.gold); ctx.fill(); } else { hornPath(p.head); ctx.fill(); }
+  // Pass 2: clean silhouette on top (removes inner glow)
+  ctx.shadowBlur = 0;
+  bodyShape(f);
+  if (f.kind === 'hero') {
+    const hc = mix([12, 8, 18], [255, 214, 70], f.gold);
+    ctx.fillStyle = rgba(hc, 1);
+    if (f.gold > 0) { ctx.shadowColor = 'rgba(255,220,90,1)'; ctx.shadowBlur = 18 * f.gold * S * DPR * cam.z; }
+    hairPath(p.head, f.gold); ctx.fill();
+    ctx.shadowBlur = 0;
+    // eye glint
+    ctx.strokeStyle = f.gold > 0.5 ? '#7ff6ff' : '#cfd6ff'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(p.head[0] + 5, p.head[1] - 2); ctx.lineTo(p.head[0] + 11, p.head[1] - 4); ctx.stroke();
+  } else {
+    hornPath(p.head); ctx.fill();
+    ctx.shadowColor = '#ff2050'; ctx.shadowBlur = 10 * S * DPR * cam.z;
+    ctx.strokeStyle = '#ff3a5c'; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(p.head[0] + 5, p.head[1] - 1); ctx.lineTo(p.head[0] + 12, p.head[1] - 5); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawAuraGlow(f) {
+  if (!f.visible || f.aura <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  // body glow
+  ctx.translate(f.x, f.y - 100 * f.s); ctx.scale(1, 1.45);
+  const r = 150 * f.s * (0.55 + 0.5 * f.aura) * (1 + Math.sin(time * 18) * 0.03);
+  let g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+  g.addColorStop(0, rgba(f.auraCol, 0.45 * Math.min(1, f.aura))); g.addColorStop(0.5, rgba(f.auraCol, 0.16 * f.aura)); g.addColorStop(1, rgba(f.auraCol, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.283); ctx.fill();
+  ctx.restore();
+  // light pool on the ground
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  ctx.translate(f.x, GROUND + 6); ctx.scale(1, 0.13);
+  const gr = 260 * f.aura + 40;
+  g = ctx.createRadialGradient(0, 0, 0, 0, 0, gr);
+  g.addColorStop(0, rgba(f.auraCol, 0.5 * Math.min(1, f.aura) * clamp(1 - (GROUND - f.y) / 400, 0, 1))); g.addColorStop(1, rgba(f.auraCol, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, gr, 0, 6.283); ctx.fill();
+  ctx.restore();
+}
+function spawnAura(f) {
+  if (!f.visible || f.aura <= 0) return;
+  const n = Math.floor(f.aura * 9 + Math.random() * 2);
+  for (let i = 0; i < n; i++) {
+    const x = f.x + rand(-60, 60) * f.s * (0.6 + f.aura * 0.5), y = f.y - rand(-5, 170) * f.s;
+    P({ x, y, vx: (f.x - x) * rand(0.6, 1.5), vy: -rand(180, 420) * (0.6 + f.aura * 0.6), life: rand(0.35, 0.75),
+        size: rand(8, 20) * f.s * (0.6 + 0.5 * f.aura), color: mix(f.auraCol, WHITE, Math.random() * 0.5),
+        alpha: 0.2, front: Math.random() < 0.3 });
+  }
+}
+
+// ---------- Lightning ----------
+function bolt(x1, y1, x2, y2, color, w) {
+  let pts = [[x1, y1], [x2, y2]], disp = Math.hypot(x2 - x1, y2 - y1) * 0.25;
+  for (let it = 0; it < 5; it++) {
+    const n = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      n.push(a, [(a[0] + b[0]) / 2 + rand(-disp, disp), (a[1] + b[1]) / 2 + rand(-disp, disp)]);
+    }
+    n.push(pts[pts.length - 1]); pts = n; disp /= 2;
+  }
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  for (const [lw, c, a] of [[w * 4, color, 0.25], [w, WHITE, 0.95]]) {
+    ctx.strokeStyle = rgba(c, a); ctx.lineWidth = lw; ctx.beginPath();
+    pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ---------- Energy: balls, beams, clash, explosion ----------
+function glowBall(x, y, r, color, alpha = 1) {
+  if (r <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const g = ctx.createRadialGradient(x, y, 0, x, y, r * 3);
+  g.addColorStop(0, `rgba(255,255,255,${alpha})`); g.addColorStop(0.18, rgba(mix(color, WHITE, 0.5), alpha * 0.9));
+  g.addColorStop(0.4, rgba(color, alpha * 0.45)); g.addColorStop(1, rgba(color, 0));
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, r * 3, 0, 6.283); ctx.fill();
+  ctx.restore();
+}
+function drawBeam(x1, y1, x2, y2, color, w) {
+  if (w <= 0.3 || Math.abs(x2 - x1) < 1) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  const layers = [[3.0, color, 0.10], [1.9, color, 0.22], [1.2, mix(color, WHITE, 0.3), 0.5], [0.62, WHITE, 0.95]];
+  layers.forEach(([m, c, a], i) => {
+    ctx.strokeStyle = rgba(c, a); ctx.lineWidth = w * m * (1 + 0.09 * Math.sin(time * 45 + i * 1.7));
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  });
+  // swirling energy strands along the beam
+  const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len, dir = Math.sign(x2 - x1);
+  ctx.lineWidth = 2;
+  for (let k = 0; k < 3; k++) {
+    ctx.strokeStyle = rgba(mix(color, WHITE, 0.6), 0.55); ctx.beginPath();
+    for (let d = 0; d <= len; d += 10) {
+      const off = Math.sin(d * 0.045 - time * 38 * dir + k * 2.1) * w * 0.55;
+      const px = x1 + ux * d - uy * off, py = y1 + uy * d + ux * off;
+      d ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+function beamState(F) {
+  if (time < T.fire || time > T.boom + 0.6) return null;
+  const [hx, hy] = handsMid(F.hero), [rx, ry] = handsMid(F.rival);
+  let cx = (hx + rx) / 2 + Math.sin(time * 2.3) * 30 + Math.sin(time * 7.7) * 10
+         - 170 * ease(seg(time, 14.8, 16.8)) + 170 * ease(seg(time, T.rally, T.push));
+  const pp = seg(time, T.push, T.boom);
+  cx = lerp(cx, rx, pp * pp);
+  const grow = ease(seg(time, T.fire, T.clash));
+  const yAt = x => lerp(hy, ry, (x - hx) / (rx - hx));
+  const fade = 1 - seg(time, T.boom, T.boom + 0.6);
+  return {
+    hx, hy, rx, ry, cx, cy: yAt(cx), yAt,
+    hFront: lerp(hx, cx, grow), rFront: lerp(rx, cx, grow),
+    hw: 24 * (1 + 0.55 * ease(seg(time, T.rally, T.rally + 0.4))) * fade,
+    rw: time < T.boom ? 22 * (1 - 0.75 * pp) : 0,
+    clashing: time >= T.clash && time < T.boom
+  };
+}
+function drawEnergy(F, B) {
+  // charging balls in cupped hands
+  if (time >= T.ball && time < T.fire + 0.1) {
+    const k = seg(time, T.ball, T.fire);
+    const [bx, by] = handsMid(F.hero);
+    glowBall(bx, by, 6 + 22 * k + Math.sin(time * 40) * 2, BLUE);
+    if (F.rival.visible && time > T.rivalIn + 1) {
+      const [rx, ry] = handsMid(F.rival);
+      glowBall(rx, ry, 6 + 20 * seg(time, T.rivalIn + 1, T.fire) + Math.sin(time * 37) * 2, PURPLE);
+    }
+  }
+  if (!B) return;
+  drawBeam(B.hx, B.hy, B.hFront, B.yAt(B.hFront), BLUE, B.hw);
+  drawBeam(B.rx, B.ry, B.rFront, B.yAt(B.rFront), PURPLE, B.rw);
+  if (B.hw > 1) glowBall(B.hx, B.hy, B.hw * 1.3, BLUE);
+  if (B.rw > 1) glowBall(B.rx, B.ry, B.rw * 1.3, PURPLE);
+  if (B.clashing) {
+    const r = 46 + Math.sin(time * 33) * 7 + rand(0, 6) + (time > T.push ? 14 : 0);
+    // light spilling onto the ground
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.translate(B.cx, GROUND + 10); ctx.scale(1, 0.12);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 420);
+    g.addColorStop(0, 'rgba(190,160,255,0.55)'); g.addColorStop(1, 'rgba(120,80,255,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 420, 0, 6.283); ctx.fill(); ctx.restore();
+    glowBall(B.cx, B.cy, r, mix(BLUE, PURPLE, 0.5 + Math.sin(time * 9) * 0.3));
+    for (let i = 0; i < 2; i++) {
+      const a = rand(0, Math.PI * 2), l = rand(70, 200);
+      bolt(B.cx, B.cy, B.cx + Math.cos(a) * l, B.cy + Math.sin(a) * l, pick([BLUE, PURPLE]), 1.6);
+    }
+  }
+}
+function drawExplosion() {
+  const e = time - T.boom;
+  if (e < 0 || e > 3.6) return;
+  const X = RIVAL_X, Y = GROUND - 110;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const r = 420 * (1 - Math.exp(-e * 3)), a = 1 - seg(e, 0.25, 3.4);
+  const g = ctx.createRadialGradient(X, Y, 0, X, Y, Math.max(1, r));
+  g.addColorStop(0, `rgba(255,255,255,${a})`); g.addColorStop(0.3, `rgba(255,225,160,${a * 0.9})`);
+  g.addColorStop(0.6, `rgba(255,120,40,${a * 0.55})`); g.addColorStop(0.85, `rgba(140,60,255,${a * 0.25})`); g.addColorStop(1, 'rgba(120,40,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X, Y, Math.max(1, r), 0, 6.283); ctx.fill();
+  // shockwave rings
+  for (let k = 0; k < 3; k++) {
+    const ek = e - k * 0.14; if (ek <= 0 || ek > 1.4) continue;
+    ctx.strokeStyle = `rgba(255,240,220,${(1 - ek / 1.4) * 0.8})`; ctx.lineWidth = 24 * (1 - ek / 1.4) + 2;
+    ctx.beginPath(); ctx.arc(X, Y, ek * 1300, 0, 6.283); ctx.stroke();
+  }
+  // flat ground shockwave
+  if (e < 1.6) {
+    ctx.strokeStyle = `rgba(255,220,180,${(1 - e / 1.6) * 0.7})`; ctx.lineWidth = 10;
+    ctx.beginPath(); ctx.ellipse(X, GROUND + 10, e * 1700, e * 110, 0, 0, 6.283); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ---------- Scenery drawing ----------
+const toScreenY = y => OY + S * (WH / 2 + (y - cam.y) * cam.z) + shY;
+function drawSky() {
+  const hy = toScreenY(HORIZON);
+  const g = ctx.createLinearGradient(0, 0, 0, Math.max(1, hy));
+  g.addColorStop(0, '#06031a'); g.addColorStop(0.5, '#2a0f46'); g.addColorStop(0.82, '#8a2b52'); g.addColorStop(1, '#ff8a3d');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, Math.max(0, hy) + 4);
+  ctx.fillStyle = '#140910'; ctx.fillRect(0, hy, W, H - hy);
+  // stars
+  for (const s of stars) {
+    const a = (0.4 + 0.6 * Math.sin(time * 2 + s.tw)) * (1 - s.y / 0.85);
+    ctx.fillStyle = `rgba(255,255,255,${Math.max(0, a)})`;
+    ctx.fillRect(s.x * W, s.y * hy, s.r, s.r);
+  }
+  // moon
+  const mr = Math.min(W, H) * 0.085, mx = W * 0.76 - (cam.x - 800) * S * 0.12, my = hy * 0.3;
+  let mg = ctx.createRadialGradient(mx, my, mr * 0.8, mx, my, mr * 3);
+  mg.addColorStop(0, 'rgba(255,220,240,0.25)'); mg.addColorStop(1, 'rgba(255,220,240,0)');
+  ctx.fillStyle = mg; ctx.fillRect(mx - mr * 3, my - mr * 3, mr * 6, mr * 6);
+  mg = ctx.createRadialGradient(mx - mr * 0.3, my - mr * 0.3, mr * 0.1, mx, my, mr);
+  mg.addColorStop(0, '#fff6ee'); mg.addColorStop(1, '#f2c6d6');
+  ctx.fillStyle = mg; ctx.beginPath(); ctx.arc(mx, my, mr, 0, 6.283); ctx.fill();
+  ctx.fillStyle = 'rgba(190,140,170,0.35)';
+  for (const [dx, dy, rr] of [[-0.3, -0.2, 0.18], [0.25, 0.1, 0.24], [-0.05, 0.4, 0.12], [0.35, -0.38, 0.1]]) {
+    ctx.beginPath(); ctx.arc(mx + dx * mr, my + dy * mr, rr * mr, 0, 6.283); ctx.fill();
+  }
+}
+function drawMesas(list, color, baseY) {
+  ctx.fillStyle = color; ctx.beginPath();
+  for (const m of list) {
+    ctx.moveTo(m.x, baseY + 40); ctx.lineTo(m.x + m.sl, baseY - m.h); ctx.lineTo(m.x + m.w * 0.5, baseY - m.h + m.j);
+    ctx.lineTo(m.x + m.w - m.sl, baseY - m.h); ctx.lineTo(m.x + m.w, baseY + 40); ctx.closePath();
+  }
+  ctx.fill();
+}
+function drawGround() {
+  drawMesas(mesasFar, '#3b1742', HORIZON);
+  drawMesas(mesasNear, '#21102a', HORIZON + 6);
+  const g = ctx.createLinearGradient(0, HORIZON, 0, HORIZON + 300);
+  g.addColorStop(0, '#4a2030'); g.addColorStop(0.25, '#2c1420'); g.addColorStop(1, '#120810');
+  ctx.fillStyle = g; ctx.fillRect(-3000, HORIZON, 8000, 2400);
+  ctx.fillStyle = 'rgba(255,150,90,0.35)'; ctx.fillRect(-3000, HORIZON, 8000, 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)';
+  for (const p of pebbles) { ctx.beginPath(); ctx.ellipse(p.x, p.y, p.r, p.r * 0.35, 0, 0, 6.283); ctx.fill(); }
+  // ground cracks from the transformation
+  if (time >= T.transform) {
+    const k = ease(seg(time, T.transform, T.transform + 0.4)), glow = 1 - seg(time, T.transform, T.transform + 3);
+    ctx.save(); ctx.translate(HERO_X, GROUND + 3); ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (const c of cracks) {
+      const n = Math.max(1, Math.round(k * (c.length - 1)));
+      for (const [lw, col] of [[5, 'rgba(10,4,8,0.9)'], [2, `rgba(255,210,90,${glow})`]]) {
+        ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(0, 0);
+        for (let i = 1; i <= n; i++) ctx.lineTo(c[i][0], c[i][1]);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+}
+function drawRocks(auraCol, aura) {
+  for (const r of rocks) {
+    ctx.save(); ctx.translate(r.x, r.y); ctx.rotate(r.rot);
+    ctx.fillStyle = '#2a1520'; ctx.strokeStyle = rgba(auraCol, 0.25 + 0.5 * aura); ctx.lineWidth = 1.6;
+    ctx.beginPath(); r.verts.forEach((v, i) => i ? ctx.lineTo(v[0], v[1]) : ctx.moveTo(v[0], v[1])); ctx.closePath();
+    ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+}
+function updateRocks(dt) {
+  for (const r of rocks) {
+    if (r.flying) { r.vy += 900 * dt; r.x += r.vx * dt; r.y += r.vy * dt; r.rot += r.vr * 8 * dt; }
+    else if (time > r.lift) {
+      const tg = r.hover + Math.sin(time * 1.7 + r.ph) * 10;
+      r.y += (tg - r.y) * Math.min(1, dt * 0.9);
+      r.x += Math.sin(time * 3 + r.ph) * dt * 6; r.rot += r.vr * dt;
+      if (Math.random() < 0.02) P({ x: r.x, y: r.y + r.r, vy: rand(30, 90), vx: rand(-20, 20), life: 1, size: 2.5,
+                                    color: [60, 35, 45], add: false, kind: 'debris', grav: 500, floor: GROUND + 40 });
+    }
+  }
+}
+
+// ---------- Screen-space effects & text ----------
+const TS = () => Math.min(W / 16, H / 9) / 100;   // text scale (1 at 1600x900)
+function comicText(txt, x, y, size, colors, stroke, { rot = 0, scale = 1, alpha = 1, glow = null } = {}) {
+  if (alpha <= 0) return;
+  ctx.save(); ctx.globalAlpha = alpha; ctx.translate(x, y); ctx.rotate(rot); ctx.scale(scale, scale);
+  ctx.font = `${size}px Bangers, Impact, "Arial Black", sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  if (glow) { ctx.shadowColor = glow; ctx.shadowBlur = size * 0.35; }
+  ctx.lineWidth = size * 0.16; ctx.strokeStyle = stroke; ctx.strokeText(txt, 0, 0);
+  ctx.shadowBlur = 0;
+  const g = ctx.createLinearGradient(0, -size / 2, 0, size / 2);
+  g.addColorStop(0, colors[0]); g.addColorStop(1, colors[1]);
+  ctx.fillStyle = g; ctx.fillText(txt, 0, 0);
+  ctx.restore();
+}
+const pop = (t, t0) => 1 + 0.7 * (1 - ease(seg(t, t0, t0 + 0.22)));
+const vis = (t, a, b, f = 0.25) => seg(t, a, a + f) * (1 - seg(t, b - f, b));
+
+function speedLines(cx, cy, alpha) {
+  if (alpha <= 0) return;
+  const R = Math.hypot(W, H);
+  ctx.save(); ctx.fillStyle = `rgba(255,255,255,${alpha})`;
+  for (let i = 0; i < 80; i++) {
+    const a = rand(0, Math.PI * 2), r1 = rand(0.18, 0.38) * R, w = rand(0.004, 0.012);
+    ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    ctx.lineTo(cx + Math.cos(a - w) * R, cy + Math.sin(a - w) * R); ctx.lineTo(cx + Math.cos(a + w) * R, cy + Math.sin(a + w) * R);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawScouter() {
+  if (time < T.charge + 0.2 || time > T.ball) return;
+  const a = seg(time, T.charge + 0.2, T.charge + 0.6) * (1 - seg(time, T.ball - 0.6, T.ball));
+  const bar = H * 0.075, x = Math.max(16, W * 0.04), y = bar + 16, w = Math.min(320, W * 0.45), h = w * 0.42;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.beginPath(); ctx.moveTo(x + 14, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + h - 14); ctx.lineTo(x + w - 14, y + h);
+  ctx.lineTo(x, y + h); ctx.lineTo(x, y + 14); ctx.closePath();
+  ctx.fillStyle = 'rgba(30,255,120,0.12)'; ctx.fill();
+  ctx.strokeStyle = 'rgba(90,255,150,0.85)'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.save(); ctx.clip();
+  ctx.strokeStyle = 'rgba(90,255,150,0.15)'; ctx.lineWidth = 1;
+  for (let gx = x; gx < x + w; gx += 16) { ctx.beginPath(); ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); ctx.stroke(); }
+  for (let gy = y; gy < y + h; gy += 16) { ctx.beginPath(); ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); ctx.stroke(); }
+  const sy = y + ((time * 0.8) % 1) * h;
+  ctx.fillStyle = 'rgba(120,255,170,0.15)'; ctx.fillRect(x, sy, w, 6);
+  ctx.restore();
+  ctx.font = `${h * 0.17}px "Share Tech Mono", monospace`; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = 'rgba(140,255,180,0.95)'; ctx.fillText('▲ POWER LEVEL', x + 14, y + h * 0.27);
+  let txt, col = '#8fffb5';
+  if (time < T.transform) {
+    const p = seg(time, T.charge + 0.3, T.transform - 0.05);
+    txt = (p >= 1 ? 9001 : Math.floor(5 * Math.pow(9001 / 5, Math.pow(p, 1.6)))).toLocaleString('en-US');
+  } else { const blink = Math.floor(time * 10) % 2; txt = blink ? 'ERROR' : '9,001+'; col = blink ? '#ff4a5a' : '#8fffb5'; }
+  ctx.font = `bold ${h * 0.42}px "Share Tech Mono", monospace`;
+  ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 14; ctx.fillText(txt, x + 14, y + h * 0.8);
+  ctx.shadowBlur = 0;
+  if (time >= T.transform) { // the scouter cracks!
+    const cx = x + w * 0.72, cy = y + h * 0.42;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.5;
+    for (const c of scouterCracks) {
+      ctx.beginPath(); ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(c.a) * w * c.l * 0.3, cy + Math.sin(c.a) * h * c.l * 0.5);
+      ctx.lineTo(cx + Math.cos(c.a + 0.2) * w * c.l * 0.55, cy + Math.sin(c.a + 0.2) * h * c.l);
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function drawTexts(F) {
+  const ts = TS();
+  const toS = (x, y) => [OX + S * (WW / 2 + (x - cam.x) * cam.z), OY + S * (WH / 2 + (y - cam.y) * cam.z)];
+  // title
+  const ta = vis(time, 0.3, 2.1, 0.45);
+  comicText('SAIYAN SHOWDOWN', W / 2, H * 0.42, 120 * ts, ['#fff3a0', '#ff8a1e'], '#2a0a12', { alpha: ta, scale: 1 + 0.05 * time, glow: 'rgba(255,140,40,0.8)' });
+  if (ta > 0) {
+    ctx.save(); ctx.globalAlpha = ta; ctx.fillStyle = '#ffe9d6'; ctx.textAlign = 'center';
+    ctx.font = `${26 * ts}px "Share Tech Mono", monospace`;
+    ctx.fillText('a Dragon Ball Z–inspired animation · made 100% with code', W / 2, H * 0.42 + 85 * ts);
+    ctx.restore();
+  }
+  // IT'S OVER 9000!!!
+  if (time > T.transform && time < 10.3) {
+    comicText("IT'S OVER 9000!!!", W / 2 + rand(-4, 4), H * 0.19 + rand(-4, 4), 130 * ts, ['#fff7b0', '#ffb300'], '#3a0a00',
+      { rot: -0.06, scale: pop(time, T.transform), alpha: vis(time, T.transform, 10.3, 0.15), glow: 'rgba(255,200,40,0.9)' });
+  }
+  // KA... ME... HA... ME...
+  const [hsx, hsy] = toS(HERO_X, GROUND - 250 * HERO_S);
+  ['KA...', 'ME...', 'HA...', 'ME...'].forEach((w, i) => {
+    const t0 = 10.9 + i * 0.55;
+    if (time > t0 && time < T.fire)
+      comicText(w, hsx + (i - 1.5) * 95 * ts, hsy - (i % 2) * 22 * ts, 56 * ts, ['#e6f6ff', '#4aa8ff'], '#06112a',
+        { scale: pop(time, t0), alpha: 1 - seg(time, T.fire - 0.15, T.fire), glow: 'rgba(80,170,255,0.9)' });
+  });
+  // Rival taunt
+  if (time > 11.7 && time < 12.9) {
+    const [rsx, rsy] = toS(RIVAL_X, GROUND - 250 * RIVAL_S);
+    comicText("YOU'RE FINISHED!", rsx, rsy, 46 * ts, ['#f3d6ff', '#b44aff'], '#1a0626',
+      { rot: 0.05, scale: pop(time, 11.7), alpha: vis(time, 11.7, 12.9, 0.15) });
+  }
+  if (time > T.fire && time < 14.5)
+    comicText('HAAAAAAAA!!!', W / 2 + rand(-3, 3), H * 0.2, 120 * ts, ['#ffffff', '#59b4ff'], '#04102a',
+      { rot: -0.04, scale: pop(time, T.fire), alpha: vis(time, T.fire, 14.5, 0.12), glow: 'rgba(90,180,255,1)' });
+  if (time > T.rally && time < 18.7)
+    comicText('FULL POWER!!!', W / 2 + rand(-4, 4), H * 0.2, 120 * ts, ['#fff7b0', '#ffb300'], '#3a0a00',
+      { rot: 0.04, scale: pop(time, T.rally), alpha: vis(time, T.rally, 18.7, 0.12), glow: 'rgba(255,200,40,0.9)' });
+  // To be continued...
+  if (time > T.end) {
+    const a = seg(time, T.end, T.end + 0.5);
+    const bx = W - 30 * ts, by = H * 0.83;
+    ctx.save(); ctx.globalAlpha = a;
+    const tw = 470 * ts, th = 70 * ts, x0 = bx - tw;
+    ctx.beginPath(); ctx.moveTo(x0, by - th / 2); ctx.lineTo(bx - 40 * ts, by - th / 2); ctx.lineTo(bx, by);
+    ctx.lineTo(bx - 40 * ts, by + th / 2); ctx.lineTo(x0, by + th / 2); ctx.closePath();
+    ctx.fillStyle = 'rgba(30,18,10,0.85)'; ctx.fill(); ctx.strokeStyle = '#ffcf6a'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.restore();
+    comicText('TO BE CONTINUED...', x0 + (tw - 40 * ts) / 2, by + 2, 46 * ts, ['#fff2c4', '#ffb347'], '#1a0d04', { alpha: a });
+  }
+}
+
+// ---------- Sound (Web Audio synth, off by default) ----------
+let AC = null, A = {}, soundOn = false;
+function initAudio() {
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  const comp = AC.createDynamicsCompressor(); comp.connect(AC.destination);
+  A.master = AC.createGain(); A.master.gain.value = 0; A.master.connect(comp);
+  const len = AC.sampleRate * 2, buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  A.noise = buf;
+  const loopNoise = (type, freq, q) => {
+    const s = AC.createBufferSource(); s.buffer = buf; s.loop = true;
+    const f = AC.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const g = AC.createGain(); g.gain.value = 0; s.connect(f).connect(g).connect(A.master); s.start(); return g;
+  };
+  A.rumble = loopNoise('lowpass', 180, 1);
+  A.hiss = loopNoise('bandpass', 1400, 0.7);
+  A.osc = AC.createOscillator(); A.osc.type = 'sawtooth'; A.osc.frequency.value = 60;
+  const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 700;
+  A.tone = AC.createGain(); A.tone.gain.value = 0; A.osc.connect(lp).connect(A.tone).connect(A.master); A.osc.start();
+}
+function sfxBoom(power, dur) {
+  if (!AC) return;
+  const now = AC.currentTime;
+  const s = AC.createBufferSource(); s.buffer = A.noise;
+  const f = AC.createBiquadFilter(); f.type = 'lowpass';
+  f.frequency.setValueAtTime(2000 * power, now); f.frequency.exponentialRampToValueAtTime(50, now + dur);
+  const g = AC.createGain(); g.gain.setValueAtTime(power, now); g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+  s.connect(f).connect(g).connect(A.master); s.start(now); s.stop(now + dur + 0.1);
+  const o = AC.createOscillator(); o.frequency.setValueAtTime(130, now); o.frequency.exponentialRampToValueAtTime(30, now + 0.7);
+  const og = AC.createGain(); og.gain.setValueAtTime(power, now); og.gain.exponentialRampToValueAtTime(0.001, now + 0.9);
+  o.connect(og).connect(A.master); o.start(now); o.stop(now + 1);
+}
+function audioUpdate() {
+  if (!AC) return;
+  let r = 0, h = 0, tg = 0, f = 60;
+  if (time > T.charge && time < T.transform) { const p = seg(time, T.charge, T.transform); r = 0.25 + 0.5 * p; tg = 0.03 + 0.07 * p; f = 55 + 200 * p * p; h = 0.05 * p; }
+  else if (time >= T.transform && time < T.ball) { r = 0.5; tg = 0.05; f = 110 + Math.sin(time * 8) * 6; h = 0.06; }
+  else if (time >= T.ball && time < T.fire) { const p = seg(time, T.ball, T.fire); r = 0.3; h = 0.05 + 0.15 * p; tg = 0.04 + 0.06 * p; f = 120 + 220 * p; }
+  else if (time >= T.fire && time < T.boom) { r = 0.6; h = 0.22; tg = 0.09; f = 95 + Math.sin(time * 13) * 8 + (time > T.rally ? 40 : 0); }
+  else if (time >= T.boom && time < T.end) { r = 0.3 * (1 - seg(time, T.boom, T.end)); }
+  const now = AC.currentTime;
+  A.rumble.gain.setTargetAtTime(r, now, 0.08); A.hiss.gain.setTargetAtTime(h, now, 0.08);
+  A.tone.gain.setTargetAtTime(tg, now, 0.08); A.osc.frequency.setTargetAtTime(f, now, 0.08);
+}
+
+// ---------- Update ----------
+let F, B;
+function update(dt) {
+  time += dt;
+  if (time > T.loop) reset();
+  const c = camAt(time); cam.x = c[0]; cam.y = c[1]; cam.z = c[2];
+  F = getFighters();
+  B = beamState(F);
+
+  // camera shake
+  let base = 0;
+  if (time > T.charge && time < T.transform) base = 1 + 9 * Math.pow(seg(time, T.charge, T.transform), 2);
+  else if (time >= T.transform && time < T.ball) base = 4;
+  else if (time >= T.clash && time < T.boom) base = 5 + (time > T.rally ? 5 : 0);
+  impulse *= Math.exp(-dt * 3.5); flash = Math.max(0, flash - dt * 1.6);
+  const sh = (base + impulse) * S;
+  shX = (Math.random() - .5) * 2 * sh; shY = (Math.random() - .5) * 2 * sh;
+
+  // ----- one-shot events -----
+  once('transform', T.transform, () => {
+    flash = 1; flashColor = [255, 240, 180]; impulse = 30; sfxBoom(1.0, 2.2);
+    for (const r of rocks) { r.flying = true; r.vx = Math.sign(r.x - HERO_X) * rand(700, 1500); r.vy = rand(-800, -250); }
+    for (let i = 0; i < 160; i++) { const a = rand(0, Math.PI * 2), sp = rand(400, 1400);
+      P({ x: HERO_X, y: GROUND - 100 * HERO_S, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.3, 0.8), size: rand(2, 4), color: pick([GOLD, WHITE, ORANGE]), kind: 'spark', drag: 2, front: true }); }
+    for (let i = 0; i < 70; i++) P({ x: HERO_X + rand(-40, 40), y: GROUND + rand(0, 20), vx: rand(-900, 900), vy: rand(-80, 0), life: rand(0.8, 1.6), size: rand(14, 30), color: [120, 70, 70], alpha: 0.35, add: false, kind: 'smoke', drag: 2.5 });
+  });
+  once('land', T.rivalIn + 0.9, () => {
+    impulse = 22; sfxBoom(0.6, 1.0);
+    for (let i = 0; i < 60; i++) P({ x: RIVAL_X + rand(-30, 30), y: GROUND + rand(0, 15), vx: rand(-700, 700), vy: rand(-140, -10), life: rand(0.6, 1.3), size: rand(10, 24), color: [110, 70, 80], alpha: 0.35, add: false, kind: 'smoke', drag: 2.5 });
+    for (let i = 0; i < 30; i++) P({ x: RIVAL_X + rand(-20, 20), y: GROUND, vx: rand(-400, 400), vy: rand(-600, -200), life: 1.5, size: rand(3, 7), color: [50, 28, 38], add: false, kind: 'debris', grav: 1300, vr: rand(-10, 10), floor: GROUND + rand(5, 50) });
+  });
+  once('clash', T.clash, () => { flash = 0.7; flashColor = [210, 200, 255]; impulse = 20; sfxBoom(0.7, 1.2); });
+  once('rally', T.rally, () => { flash = 0.55; flashColor = [255, 240, 180]; impulse = 18; sfxBoom(0.6, 1.0); });
+  once('boom', T.boom, () => {
+    flash = 1; flashColor = WHITE; impulse = 48; sfxBoom(1.4, 3.5);
+    const X = RIVAL_X, Y = GROUND - 110;
+    for (let i = 0; i < 320; i++) { const a = rand(0, Math.PI * 2), sp = rand(300, 1800);
+      P({ x: X, y: Y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.4, 1.3), size: rand(2, 5), color: pick([WHITE, ORANGE, GOLD, BLUE, PURPLE]), kind: 'spark', drag: 1.5, front: true }); }
+    for (let i = 0; i < 90; i++) P({ x: X + rand(-40, 40), y: Y + rand(-40, 60), vx: rand(-900, 900), vy: rand(-1100, -200), life: rand(1.5, 3), size: rand(3, 10), color: [40, 22, 30], add: false, kind: 'debris', grav: 1200, vr: rand(-12, 12), floor: GROUND + rand(5, 80) });
+    for (let i = 0; i < 70; i++) P({ x: X + rand(-120, 120), y: Y + rand(-100, 90), vx: rand(-160, 160), vy: rand(-160, -30), life: rand(2.5, 4.5), size: rand(30, 60), color: [80, 50, 70], alpha: 0.4, add: false, kind: 'smoke', drag: 0.6 });
+  });
+
+  // ----- continuous emitters -----
+  spawnAura(F.hero); spawnAura(F.rival);
+  // drifting dust in the wind (intro) / dust kicked up while powering up
+  if (Math.random() < 0.25) P({ x: cam.x - 900, y: GROUND + rand(-40, 60), vx: rand(120, 260), vy: rand(-10, 10), life: 8, size: rand(1, 2.5), color: [255, 200, 170], alpha: 0.4, add: false, kind: 'dot' });
+  if (time > T.charge && time < T.ball) {
+    const k = heroAura(time);
+    for (let i = 0; i < 2; i++) P({ x: HERO_X + rand(-40, 40), y: GROUND + rand(0, 10), vx: rand(200, 600) * k * (Math.random() < .5 ? -1 : 1), vy: rand(-60, 0), life: rand(0.6, 1.2), size: rand(8, 18), color: [120, 75, 80], alpha: 0.25, add: false, kind: 'smoke', drag: 2 });
+    if (Math.random() < k * 0.5) P({ x: HERO_X + rand(-260, 260), y: GROUND + rand(0, 30), vx: rand(-20, 20), vy: -rand(150, 400), life: 1.5, size: rand(2, 5), color: [60, 35, 45], add: false, kind: 'debris', grav: 100, vr: rand(-5, 5) });
+  }
+  // sparks streaming into the charging energy balls
+  if (time >= T.ball && time < T.fire) {
+    const emit = (f, col) => { const [bx, by] = handsMid(f); for (let i = 0; i < 3; i++) {
+      const a = rand(0, Math.PI * 2), d = rand(80, 170), life = 0.32;
+      P({ x: bx + Math.cos(a) * d, y: by + Math.sin(a) * d, vx: -Math.cos(a) * d / life, vy: -Math.sin(a) * d / life, life, size: 2, color: mix(col, WHITE, 0.4), kind: 'spark', front: true }); } };
+    emit(F.hero, BLUE);
+    if (F.rival.visible && time > T.rivalIn + 1) emit(F.rival, PURPLE);
+  }
+  // rival's descent trail
+  if (F.rival.visible && F.rival.y < GROUND - 5)
+    for (let i = 0; i < 4; i++) P({ x: RIVAL_X + rand(-25, 25), y: F.rival.y - rand(0, 200), vy: -rand(100, 300), life: 0.5, size: rand(6, 14), color: PURPLE, alpha: 0.3 });
+  // beam clash sparks
+  if (B && B.clashing) {
+    for (let i = 0; i < 10; i++) { const a = rand(0, Math.PI * 2), sp = rand(400, 1200);
+      P({ x: B.cx, y: B.cy, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: rand(0.25, 0.6), size: rand(1.5, 3.5), color: pick([BLUE, PURPLE, WHITE]), kind: 'spark', drag: 2, front: true }); }
+    if (Math.random() < 0.6) P({ x: B.cx + rand(-200, 200), y: GROUND + rand(0, 20), vx: rand(-200, 200), vy: -rand(300, 700), life: 1.4, size: rand(2, 6), color: [55, 30, 40], add: false, kind: 'debris', grav: 900, vr: rand(-8, 8), floor: GROUND + rand(5, 60) });
+  }
+  // dust wave rolling out from the explosion
+  if (time > T.boom && time < T.boom + 1.4) {
+    const e = time - T.boom;
+    for (const dir of [-1, 1]) P({ x: RIVAL_X + dir * e * 900, y: GROUND + rand(-10, 30), vx: dir * rand(200, 500), vy: rand(-80, -10), life: rand(1, 2), size: rand(20, 40), color: [110, 70, 75], alpha: 0.3, add: false, kind: 'smoke', drag: 1.2 });
+  }
+
+  updateParticles(dt);
+  updateRocks(dt);
+  audioUpdate();
+}
+
+// ---------- Render ----------
+function render() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+  drawSky();
+
+  // world space
+  ctx.setTransform(DPR * S * cam.z, 0, 0, DPR * S * cam.z,
+    DPR * (OX + S * (WW / 2 - cam.x * cam.z) + shX), DPR * (OY + S * (WH / 2 - cam.y * cam.z) + shY));
+  ctx.lineCap = 'round';
+  drawGround();
+  drawParticles(false);
+  drawAuraGlow(F.hero); drawAuraGlow(F.rival);
+  drawParticles(true, false);
+  drawFighter(F.rival); drawFighter(F.hero);
+  // golden lightning crackling around the hero
+  if (F.hero.gold > 0.5 && Math.random() < 0.45) {
+    const x = HERO_X + rand(-70, 70), y = GROUND - rand(40, 230);
+    bolt(x, y, x + rand(-60, 60), y + rand(-70, 70), [120, 200, 255], 1.3);
+  }
+  drawEnergy(F, B);
+  drawExplosion();
+  drawParticles(true, true);
+  drawRocks(F.hero.auraCol, F.hero.aura);
+
+  // screen space
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const hs = [OX + S * (WW / 2 + (HERO_X - cam.x) * cam.z), OY + S * (WH / 2 + (GROUND - 110 * HERO_S - cam.y) * cam.z)];
+  speedLines(hs[0], hs[1], 0.5 * vis(time, T.transform, T.transform + 1.6, 0.1));
+  speedLines(W / 2, H / 2, 0.35 * vis(time, T.fire, T.fire + 0.7, 0.1) + 0.35 * vis(time, T.rally, T.rally + 0.6, 0.1));
+  if (B && B.clashing && Math.random() < 0.1) { ctx.fillStyle = 'rgba(140,120,255,0.07)'; ctx.fillRect(0, 0, W, H); }
+  if (flash > 0) { ctx.fillStyle = rgba(flashColor, Math.min(1, flash)); ctx.fillRect(0, 0, W, H); }
+
+  // vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.35, W / 2, H / 2, Math.hypot(W, H) * 0.6);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+
+  drawTexts(F);
+  drawScouter();
+
+  // cinematic letterbox bars
+  const bar = H * 0.075 * ease(seg(time, 0, 1));
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, bar); ctx.fillRect(0, H - bar, W, bar);
+  // fade in / out of the loop
+  const fade = Math.max(1 - seg(time, 0, 0.8), seg(time, T.loop - 0.9, T.loop));
+  if (fade > 0) { ctx.fillStyle = `rgba(0,0,0,${fade})`; ctx.fillRect(0, 0, W, H); }
+}
+
+// ---------- Main loop & controls ----------
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) update(dt);
+  else F = F || getFighters();
+  render();
+  requestAnimationFrame(frame);
+}
+update(0);
+requestAnimationFrame(frame);
+
+const sndBtn = document.getElementById('snd'), pauseBtn = document.getElementById('pause');
+function toggleSound() {
+  if (!AC) initAudio();
+  AC.resume();
+  soundOn = !soundOn;
+  A.master.gain.setTargetAtTime(soundOn ? 0.6 : 0, AC.currentTime, 0.05);
+  sndBtn.textContent = soundOn ? '🔊 Sound: on' : '🔇 Sound: off';
+}
+function togglePause() { paused = !paused; pauseBtn.textContent = paused ? '▶ Play' : '⏸ Pause'; }
+sndBtn.onclick = toggleSound;
+pauseBtn.onclick = togglePause;
+document.getElementById('rst').onclick = () => reset();
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+  if (e.key === 'r' || e.key === 'R') reset();
+  if (e.key === 'm' || e.key === 'M') toggleSound();
+});
+</script>
+</body>
+</html>
