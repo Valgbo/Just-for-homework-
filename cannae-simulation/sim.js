@@ -659,7 +659,11 @@
         if (this.fired.cavalry == null && isCav(u) && isCav(e) && u.type === 'HC' && e.type === 'HC') this.event('cavalry');
         if (this.fired.infantry == null && u.group === 'legions' && e.group === 'centre') this.event('infantry');
         if (u.group === 'hasdrubal' && isRomanFoot(e)) {
-          if (gs.hasdrubal.phase === 'rear') this.event('rear');
+          if (gs.hasdrubal.phase === 'rear') {
+            this.event('rear', this.fired.wheel == null
+              ? { text: "Hasdrubal's cavalry charges into the Roman rear. With the Africans still poised on both flanks, the Roman army is being hemmed in from behind." }
+              : null);
+          }
           else if (gs.hasdrubal.phase === 'flank') this.event('flankStrike');
         }
       } else if (this.fired.skirmish == null && u.type === 'LI' && e.type === 'LI') this.event('skirmish');

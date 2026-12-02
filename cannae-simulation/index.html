@@ -1,0 +1,1091 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cannae, 216 BC</title>
+<meta name="description" content="An agent-based simulation of the battle of Cannae, where Hannibal's double envelopment emerges from simple unit rules.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #181b22;
+    --panel-2: #1f232c;
+    --border: #2c313c;
+    --text: #e8e6e1;
+    --muted: #9aa0aa;
+    --accent: #d6b25e;
+    --rome: #e05a4f;
+    --carth: #5b93e0;
+    --radius: 10px;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; display: flex; flex-direction: column; min-height: 100%; }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  header.top { display: flex; align-items: baseline; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+  header.top h1 { font: 700 20px/1.1 Cinzel, Georgia, serif; letter-spacing: .06em; margin: 0; color: var(--accent); }
+  header.top p { margin: 0; color: var(--muted); font-size: 13px; }
+
+  .layout { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 370px; min-height: 0; }
+  .stage { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .map-wrap { position: relative; flex: 1; min-height: 360px; background: #2a2618; overflow: hidden; touch-action: none; }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; }
+  #map.dragging { cursor: grabbing; }
+
+  .caption { position: absolute; left: 12px; top: 12px; max-width: min(460px, calc(100% - 80px)); background: rgba(16, 18, 23, .86); border: 1px solid rgba(255,255,255,.08); border-radius: var(--radius); padding: 10px 14px 12px; backdrop-filter: blur(4px); pointer-events: none; transition: opacity .3s; }
+  .caption .when { font-size: 12px; color: var(--accent); letter-spacing: .04em; text-transform: uppercase; }
+  .caption h2 { font: 700 17px/1.25 Cinzel, Georgia, serif; margin: 2px 0 4px; }
+  .caption p { margin: 0; color: #cfcbc2; font-size: 13.5px; }
+  .caption.flash { animation: flash .6s ease-out; }
+  @keyframes flash { from { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(214,178,94,.35); } to { border-color: rgba(255,255,255,.08); box-shadow: none; } }
+
+  .map-tools { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; }
+  .map-tools button, .chip { background: rgba(16,18,23,.86); border: 1px solid rgba(255,255,255,.14); border-radius: 8px; min-width: 34px; height: 34px; padding: 0 10px; font-size: 13px; }
+  .map-tools button:hover { background: rgba(40,44,54,.95); }
+  .map-tools button[aria-pressed="false"] { color: var(--muted); }
+
+  .start { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(10, 10, 12, .25); }
+  .start button { font: 700 18px Cinzel, Georgia, serif; letter-spacing: .05em; color: #1a1306; background: var(--accent); border: 0; border-radius: 999px; padding: 14px 26px; box-shadow: 0 8px 30px rgba(0,0,0,.45); }
+  .start button:hover { filter: brightness(1.08); }
+  .start[hidden] { display: none; }
+
+  #tooltip { position: absolute; pointer-events: none; background: rgba(16,18,23,.95); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 12.5px; min-width: 190px; max-width: 260px; display: none; z-index: 5; }
+  #tooltip b { display: block; font-size: 13.5px; }
+  #tooltip .sub { color: var(--muted); margin-bottom: 6px; }
+  #tooltip .row { display: flex; justify-content: space-between; gap: 10px; }
+  .meter { height: 6px; background: #2c313c; border-radius: 3px; overflow: hidden; margin: 3px 0 5px; }
+  .meter i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+
+  .transport { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--border); background: var(--panel); flex-wrap: wrap; }
+  .transport .btn { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; height: 34px; min-width: 38px; padding: 0 10px; }
+  .transport .btn:hover { border-color: #47505f; }
+  #clock { font-variant-numeric: tabular-nums; min-width: 62px; color: var(--muted); }
+  .speed { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  .speed button { background: var(--panel-2); border: 0; height: 32px; padding: 0 9px; color: var(--muted); font-size: 12.5px; }
+  .speed button[aria-pressed="true"] { background: #39404d; color: var(--text); }
+  .timeline { position: relative; flex: 1 1 260px; height: 34px; cursor: pointer; touch-action: none; }
+  .timeline .track { position: absolute; left: 0; right: 0; top: 15px; height: 4px; background: #2a2f39; border-radius: 2px; }
+  .timeline .computed { position: absolute; left: 0; top: 15px; height: 4px; background: #3a4150; border-radius: 2px; }
+  .timeline .played { position: absolute; left: 0; top: 15px; height: 4px; background: var(--accent); border-radius: 2px; }
+  .timeline .thumb { position: absolute; top: 9px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--accent); border: 2px solid var(--panel); }
+  .timeline .mark { position: absolute; top: 4px; width: 10px; height: 10px; margin-left: -5px; transform: rotate(45deg); background: #c9cdd4; border: 2px solid var(--panel); border-radius: 2px; }
+  .timeline .mark.past { background: var(--accent); }
+  #computing { font-size: 12px; color: var(--muted); min-width: 120px; text-align: right; }
+
+  aside.panel { border-left: 1px solid var(--border); background: var(--panel); overflow-y: auto; min-height: 0; }
+  .card { padding: 14px 16px; border-bottom: 1px solid var(--border); }
+  .card h3 { font: 700 13px/1.2 Cinzel, Georgia, serif; letter-spacing: .08em; text-transform: uppercase; margin: 0 0 10px; color: var(--accent); }
+  .forces { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .force { background: var(--panel-2); border-radius: 8px; padding: 10px; border-top: 3px solid var(--c); }
+  .force .name { font-weight: 650; display: flex; align-items: center; gap: 6px; }
+  .force .name::before { content: ""; width: 10px; height: 10px; border-radius: 2px; background: var(--c); }
+  .force .big { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 4px; }
+  .force .lbl { font-size: 12px; color: var(--muted); }
+  .force dl { display: grid; grid-template-columns: auto auto; gap: 1px 8px; margin: 8px 0 0; font-size: 12.5px; }
+  .force dt { color: var(--muted); }
+  .force dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+
+  .chart-wrap { position: relative; }
+  #chart { width: 100%; height: 160px; display: block; cursor: crosshair; }
+  .legend { display: flex; gap: 14px; font-size: 12.5px; color: var(--muted); margin-bottom: 6px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 14px; height: 3px; border-radius: 2px; background: var(--c); display: inline-block; }
+  #chartTip { position: absolute; pointer-events: none; background: rgba(16,18,23,.95); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; font-size: 12px; display: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .note { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
+
+  ol.moments { list-style: none; margin: 0; padding: 0; }
+  ol.moments li button { width: 100%; text-align: left; background: none; border: 0; padding: 5px 6px; border-radius: 6px; display: grid; grid-template-columns: 46px 1fr; gap: 6px; color: var(--muted); }
+  ol.moments li button:hover { background: var(--panel-2); color: var(--text); }
+  ol.moments li.past button { color: var(--text); }
+  ol.moments li.current button { background: #2a2f39; color: var(--text); box-shadow: inset 3px 0 0 var(--accent); }
+  ol.moments .t { font-variant-numeric: tabular-nums; color: var(--accent); }
+
+  .result table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  .result th, .result td { text-align: right; padding: 4px 4px; border-bottom: 1px solid var(--border); }
+  .result th:first-child, .result td:first-child { text-align: left; }
+  .result th { color: var(--muted); font-weight: 600; }
+  .result .verdict { font-weight: 650; margin: 0 0 8px; }
+
+  .field { margin-bottom: 12px; }
+  .field label { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; margin-bottom: 3px; }
+  .field output { color: var(--accent); font-variant-numeric: tabular-nums; text-align: right; }
+  .field .hint { font-size: 11.5px; color: var(--muted); }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-bottom: 12px; }
+  .check input { margin-top: 3px; accent-color: var(--accent); }
+  .seed { display: flex; gap: 6px; align-items: center; font-size: 13px; margin-bottom: 12px; }
+  .seed input { width: 90px; background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+  .seed button, .actions button { background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .actions .primary { background: var(--accent); color: #1a1306; border-color: var(--accent); font-weight: 650; }
+  .actions .primary.dirty { box-shadow: 0 0 0 3px rgba(214,178,94,.35); }
+  #dirtyNote { font-size: 12px; color: var(--accent); margin-top: 6px; min-height: 1em; }
+
+  .keys { display: grid; grid-template-columns: 26px 1fr; gap: 6px 10px; align-items: center; font-size: 12.5px; }
+  .keys svg { display: block; }
+  .keys .side { grid-column: 1 / -1; font-weight: 650; margin-top: 6px; }
+  details summary { cursor: pointer; font: 700 13px/1.2 Cinzel, Georgia, serif; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); list-style: none; }
+  details summary::-webkit-details-marker { display: none; }
+  details summary::after { content: " +"; color: var(--muted); }
+  details[open] summary::after { content: " −"; }
+  details .body { margin-top: 10px; font-size: 13px; color: #cfcbc2; }
+  details .body p { margin: 0 0 8px; }
+  kbd { font: 12px ui-monospace, monospace; background: var(--panel-2); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; }
+
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: 1fr; }
+    .stage { height: 78vh; min-height: 460px; }
+    aside.panel { border-left: 0; border-top: 1px solid var(--border); overflow: visible; }
+    #computing { display: none; }
+  }
+  @media (max-width: 520px) {
+    header.top { padding: 8px 16px; }
+    .caption { font-size: 12.5px; padding: 8px 10px; }
+    .caption p { font-size: 12.5px; }
+    .transport { padding: 8px 10px; gap: 8px; }
+    .timeline { flex-basis: 100%; order: 5; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Cannae, 216&nbsp;BC</h1>
+  <p>Hannibal's double envelopment, simulated block by block: about 250 units of 500 men, each moving, fighting and breaking on its own.</p>
+</header>
+
+<main class="layout">
+  <section class="stage" aria-label="Battle map and playback">
+    <div class="map-wrap" id="mapWrap">
+      <canvas id="map" role="img" aria-label="Top-down map of the battlefield. Roman units are red and start in the north; Carthaginian units are blue and start in the south."></canvas>
+      <div class="caption" id="caption" aria-live="polite">
+        <div class="when" id="capWhen">Before the battle</div>
+        <h2 id="capTitle">The armies deploy</h2>
+        <p id="capText"></p>
+      </div>
+      <div class="map-tools">
+        <button id="zoomIn" title="Zoom in" aria-label="Zoom in">+</button>
+        <button id="zoomOut" title="Zoom out" aria-label="Zoom out">−</button>
+        <button id="zoomReset" title="Reset view (double-click the map)" aria-label="Reset view">⤢</button>
+        <button id="tLabels" aria-pressed="true" title="Show unit labels">Labels</button>
+        <button id="tTrails" aria-pressed="true" title="Show the last 45 minutes of movement of the cavalry and the Africans">Paths</button>
+      </div>
+      <div class="start" id="start"><button id="startBtn">▶ Begin the battle</button></div>
+      <div id="tooltip" role="tooltip"></div>
+    </div>
+    <div class="transport">
+      <button class="btn" id="playBtn" aria-label="Play">▶</button>
+      <button class="btn" id="restartBtn" aria-label="Back to the start" title="Back to the start (R)">↺</button>
+      <span id="clock">0:00</span>
+      <div class="timeline" id="timeline" role="slider" tabindex="0" aria-label="Battle time" aria-valuemin="0" aria-valuenow="0">
+        <div class="track"></div><div class="computed" id="tlComputed"></div><div class="played" id="tlPlayed"></div>
+        <div id="tlMarks"></div><div class="thumb" id="tlThumb"></div>
+      </div>
+      <div class="speed" role="group" aria-label="Playback speed" id="speed">
+        <button data-s="30">½ min/s</button><button data-s="60">1 min/s</button><button data-s="120" aria-pressed="true">2 min/s</button><button data-s="300">5 min/s</button><button data-s="600">10 min/s</button>
+      </div>
+      <span id="computing"></span>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <section class="card">
+      <h3>Forces</h3>
+      <div class="forces">
+        <div class="force" style="--c: var(--rome)">
+          <div class="name">Rome</div>
+          <div class="big" id="rOk">0</div><div class="lbl">still fighting</div>
+          <dl><dt>Fleeing</dt><dd id="rRout">0</dd><dt>Killed</dt><dd id="rKilled">0</dd><dt>Escaped</dt><dd id="rEsc">0</dd></dl>
+        </div>
+        <div class="force" style="--c: var(--carth)">
+          <div class="name">Carthage</div>
+          <div class="big" id="cOk">0</div><div class="lbl">still fighting</div>
+          <dl><dt>Fleeing</dt><dd id="cRout">0</dd><dt>Killed</dt><dd id="cKilled">0</dd><dt>Escaped</dt><dd id="cEsc">0</dd></dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h3>Men still fighting</h3>
+      <div class="legend"><span style="--c: var(--rome)"><i></i>Rome</span><span style="--c: var(--carth)"><i></i>Carthage</span></div>
+      <div class="chart-wrap"><canvas id="chart" aria-label="Line chart of men still fighting on each side over the course of the battle"></canvas><div id="chartTip"></div></div>
+      <p class="note">Hover to compare, click to jump. Routing men are not counted.</p>
+    </section>
+
+    <section class="card result" id="resultCard" hidden>
+      <h3>Outcome vs history</h3>
+      <p class="verdict" id="verdict"></p>
+      <table>
+        <thead><tr><th></th><th>Simulated</th><th>Recorded</th></tr></thead>
+        <tbody id="resultBody"></tbody>
+      </table>
+      <p class="note">Recorded figures: Livy (22.49–50) and Polybius (3.117). Sources disagree; Polybius' Roman total is generally thought too high.</p>
+    </section>
+
+    <section class="card">
+      <h3>Key moments</h3>
+      <ol class="moments" id="moments"></ol>
+    </section>
+
+    <section class="card">
+      <h3>What if…?</h3>
+      <form id="whatif" autocomplete="off">
+        <div class="field">
+          <label for="fDepth">Roman infantry depth <output id="oDepth"></output></label>
+          <input type="range" id="fDepth" min="3" max="8" step="1">
+          <div class="hint">Ranks of 500-man blocks. Varro deepened the line to punch through; 3 is a normal Roman line.</div>
+        </div>
+        <div class="field">
+          <label for="fRCav">Roman cavalry <output id="oRCav"></output></label>
+          <input type="range" id="fRCav" min="2000" max="12000" step="500">
+        </div>
+        <div class="field">
+          <label for="fCCav">Carthaginian cavalry <output id="oCCav"></output></label>
+          <input type="range" id="fCCav" min="2000" max="14000" step="500">
+          <div class="hint">Split 60/40 between Hasdrubal's heavy horse and the Numidians.</div>
+        </div>
+        <div class="field">
+          <label for="fYield">Hannibal's centre <output id="oYield"></output></label>
+          <input type="range" id="fYield" min="0" max="2" step="0.25">
+        </div>
+        <label class="check"><input type="checkbox" id="fRide"> <span>Hasdrubal rides around behind the Roman army after beating its cavalry</span></label>
+        <div class="seed"><label for="fSeed">Random seed</label><input type="number" id="fSeed" min="1" max="999999"><button type="button" id="newSeed" title="Pick a new random seed">🎲 New</button></div>
+        <div class="actions">
+          <button type="submit" class="primary" id="runBtn">Run battle</button>
+          <button type="button" id="histBtn">Historical settings</button>
+        </div>
+        <div id="dirtyNote"></div>
+      </form>
+    </section>
+
+    <section class="card">
+      <h3>Reading the map</h3>
+      <div class="keys" id="keys"></div>
+      <p class="note">The bright edge of each block is its front. Faded blocks are fleeing; × marks a destroyed block; sparks are hand-to-hand fighting and thin dashed lines are missiles.</p>
+    </section>
+
+    <section class="card">
+      <details>
+        <summary>About this simulation</summary>
+        <div class="body">
+          <p>On 2 August 216&nbsp;BC, near the village of Cannae in Apulia, Hannibal destroyed the largest army Rome had ever fielded. The Romans massed their infantry deep to break his centre. Hannibal let it bend back, then closed his African veterans on its flanks and sent his cavalry into its rear.</p>
+          <p>Nothing here is a canned animation. Each block follows a few orders: the Romans advance; the Gauls and Spaniards give ground slowly when engaged; the Africans hold until the Romans are level with them, then turn inward; Hasdrubal beats the cavalry in front of him, then rides on. Combat rewards hitting a flank or rear, crowding ruins fighting power, and morale decides who breaks. Change the settings to see whether the trap still closes.</p>
+          <p>Keys: <kbd>Space</kbd> play/pause, <kbd>←</kbd>/<kbd>→</kbd> jump 5 minutes, <kbd>R</kbd> back to the start. Scroll or pinch to zoom, drag to pan.</p>
+        </div>
+      </details>
+    </section>
+  </aside>
+</main>
+
+<script src="sim.js"></script>
+<script>
+'use strict';
+const S = window.CannaeSim;
+const $ = (id) => document.getElementById(id);
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+const fmt = (n) => Math.round(n).toLocaleString('en-US');
+const fmtClock = (t) => `${Math.floor(t / 3600)}:${String(Math.floor((t % 3600) / 60)).padStart(2, '0')}`;
+function angDiff(a, b) { let d = (b - a) % (2 * Math.PI); if (d > Math.PI) d -= 2 * Math.PI; if (d < -Math.PI) d += 2 * Math.PI; return d; }
+
+/* ------------------------------------------------------------- styling */
+const STYLE = {
+  legions:   { fill: '#b3342b', edge: '#4f0f0a', front: '#ffd7cf' },
+  velites:   { fill: '#e48a7e', edge: '#7a2a22', front: '#fff0ec' },
+  romCav:    { fill: '#7c1d16', edge: '#2e0704', front: '#ffb8ad' },
+  alliedCav: { fill: '#d8584a', edge: '#5f1a13', front: '#ffe0da' },
+  centre:    { fill: '#3f72c2', edge: '#152a50', front: '#dbe8ff' },
+  centreAlt: { fill: '#6d97d9', edge: '#1d3a6b', front: '#eef4ff' },
+  afrL:      { fill: '#1e3a7a', edge: '#08142e', front: '#b9cdf5' },
+  afrR:      { fill: '#1e3a7a', edge: '#08142e', front: '#b9cdf5' },
+  lights:    { fill: '#9cbdee', edge: '#2c4f86', front: '#ffffff' },
+  hasdrubal: { fill: '#2457a6', edge: '#0b1f47', front: '#cfe0ff' },
+  numidians: { fill: '#3f9bb0', edge: '#123f4a', front: '#d7f5fb' },
+};
+const SHAPE = { HI: { f: 46, d: 22 }, LI: { f: 40, d: 9 }, HC: { f: 40, d: 18 }, LC: { f: 36, d: 13 } };
+const TRAIL_GROUPS = ['hasdrubal', 'numidians', 'afrL', 'afrR'];
+const TRAIL_WINDOW = (45 * 60) / S.REC_EVERY; // show the last 45 minutes of movement
+const LABELS = { legions: 'Roman legions', velites: 'Velites', romCav: 'Roman cavalry', alliedCav: 'Allied cavalry', centre: 'Gauls & Spaniards', afrL: 'Africans', afrR: 'Africans', lights: 'Slingers', hasdrubal: 'Hasdrubal', numidians: 'Numidians' };
+const HISTORY = {
+  romanKilled: 'c. 48,000 (Livy) – 70,000 (Polybius)',
+  romanEscaped: 'c. 14,500 (Livy)',
+  romanTrapped: 'c. 19,000 taken (Livy)',
+  carthKilled: 'c. 5,700 (Polybius) – 8,000 (Livy)',
+};
+
+/* --------------------------------------------------------------- state */
+let battle = null;
+let units = [];            // static unit info
+const play = { t: 0, playing: false, speed: 120, started: false };
+let terrain = null;
+let trails = {};           // group -> array of {x,y} or null per frame
+let trailFrames = 0;
+const cam = { x: 1900, y: 1350, z: 1 };
+let showLabels = true, showTrails = true;
+let hoverId = -1, mouse = null;
+let lastCaptionKey = null;
+let dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+const mapCanvas = $('map'), ctx = mapCanvas.getContext('2d');
+const chartCanvas = $('chart'), cctx = chartCanvas.getContext('2d');
+
+/* ------------------------------------------------------------- params */
+function readForm() {
+  return {
+    seed: +$('fSeed').value || 1,
+    romanDepth: +$('fDepth').value,
+    romanCavalry: +$('fRCav').value,
+    carthCavalry: +$('fCCav').value,
+    centreYield: +$('fYield').value,
+    hasdrubalRide: $('fRide').checked,
+  };
+}
+function writeForm(p) {
+  $('fSeed').value = p.seed; $('fDepth').value = p.romanDepth; $('fRCav').value = p.romanCavalry;
+  $('fCCav').value = p.carthCavalry; $('fYield').value = p.centreYield; $('fRide').checked = p.hasdrubalRide;
+  updateOutputs();
+}
+function yieldLabel(v) {
+  if (v === 0) return 'Rigid: holds its ground';
+  if (v < 0.75) return 'Yields reluctantly';
+  if (v <= 1.25) return v === 1 ? 'Gives ground slowly (historical)' : 'Gives ground slowly';
+  if (v < 2) return 'Falls back readily';
+  return 'Falls back quickly';
+}
+function updateOutputs() {
+  const p = readForm(), D = S.DEFAULTS;
+  const front = Math.round((Math.ceil(124 / p.romanDepth) - 1) * 56 + 46);
+  $('oDepth').textContent = `${p.romanDepth} ranks, ${(front / 1000).toFixed(1)} km front${p.romanDepth === D.romanDepth ? ' (historical)' : ''}`;
+  $('oRCav').textContent = fmt(p.romanCavalry) + (p.romanCavalry === D.romanCavalry ? ' (historical)' : '');
+  $('oCCav').textContent = fmt(p.carthCavalry) + (p.carthCavalry === D.carthCavalry ? ' (historical)' : '');
+  $('oYield').textContent = yieldLabel(p.centreYield);
+  const cur = battle ? battle.p : null;
+  const dirty = cur && ['seed', 'romanDepth', 'romanCavalry', 'carthCavalry', 'centreYield', 'hasdrubalRide'].some((k) => String(cur[k]) !== String(p[k]));
+  $('runBtn').classList.toggle('dirty', !!dirty);
+  $('dirtyNote').textContent = dirty ? 'Settings changed. Run the battle to apply them.' : '';
+}
+function paramsFromHash() {
+  const p = Object.assign({}, S.DEFAULTS);
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (q.has('seed')) p.seed = +q.get('seed') || p.seed;
+  if (q.has('depth')) p.romanDepth = clamp(+q.get('depth') || 5, 3, 8);
+  if (q.has('rcav')) p.romanCavalry = clamp(+q.get('rcav') || 6000, 2000, 12000);
+  if (q.has('ccav')) p.carthCavalry = clamp(+q.get('ccav') || 10000, 2000, 14000);
+  if (q.has('yield')) p.centreYield = clamp(+q.get('yield'), 0, 2);
+  if (q.has('ride')) p.hasdrubalRide = q.get('ride') !== '0';
+  return p;
+}
+function paramsToHash(p) {
+  const D = S.DEFAULTS, q = new URLSearchParams();
+  if (p.seed !== D.seed) q.set('seed', p.seed);
+  if (p.romanDepth !== D.romanDepth) q.set('depth', p.romanDepth);
+  if (p.romanCavalry !== D.romanCavalry) q.set('rcav', p.romanCavalry);
+  if (p.carthCavalry !== D.carthCavalry) q.set('ccav', p.carthCavalry);
+  if (p.centreYield !== D.centreYield) q.set('yield', p.centreYield);
+  if (p.hasdrubalRide !== D.hasdrubalRide) q.set('ride', p.hasdrubalRide ? 1 : 0);
+  const h = q.toString();
+  history.replaceState(null, '', h ? '#' + h : location.pathname + location.search);
+}
+
+/* ------------------------------------------------------------- battle */
+function newBattle(p, autoplay) {
+  battle = new S.Battle(p);
+  units = battle.units.map((u) => ({ id: u.id, group: u.group, side: u.side, type: u.type, name: u.name, max: u.maxStrength, r: u.r,
+    style: u.group === 'centre' && u.name.startsWith('Spanish') ? STYLE.centreAlt : STYLE[u.group] }));
+  play.t = 0;
+  play.playing = !!autoplay;
+  trails = {}; trailFrames = 0;
+  for (const g of TRAIL_GROUPS) trails[g] = [];
+  lastCaptionKey = null;
+  terrain = buildTerrain();
+  paramsToHash(battle.p);
+  $('resultCard').hidden = true;
+  updateOutputs();
+  renderMoments(true);
+  updatePlayButton();
+}
+
+function computeSome(budgetMs) {
+  if (!battle || battle.done) return;
+  const end = performance.now() + budgetMs;
+  while (!battle.done && performance.now() < end) for (let i = 0; i < 40 && !battle.done; i++) battle.step();
+}
+
+// Follow the centroid of a few groups through the recorded frames.
+function updateTrails() {
+  const F = battle.frames, ST = S.STRIDE;
+  for (; trailFrames < F.length; trailFrames++) {
+    const f = F[trailFrames];
+    for (const g of TRAIL_GROUPS) {
+      let sx = 0, sy = 0, n = 0;
+      for (const u of units) {
+        if (u.group !== g) continue;
+        const o = u.id * ST;
+        if (f[o + 5] > 1) continue;
+        sx += f[o]; sy += f[o + 1]; n++;
+      }
+      trails[g].push(n ? { x: sx / n, y: sy / n } : null);
+    }
+  }
+}
+
+function frameAt(t) {
+  const ser = battle.series, n = ser.length;
+  if (n === 1) return { i: 0, j: 0, a: 0 };
+  let i = clamp(Math.floor(t / S.REC_EVERY), 0, n - 1);
+  while (i > 0 && ser[i].t > t) i--;
+  while (i < n - 1 && ser[i + 1].t <= t) i++;
+  const j = Math.min(i + 1, n - 1);
+  const a = j === i ? 0 : clamp((t - ser[i].t) / (ser[j].t - ser[i].t), 0, 1);
+  return { i, j, a };
+}
+const computedT = () => battle.series[battle.series.length - 1].t;
+const timelineSpan = () => (battle.done ? computedT() : Math.max(2.5 * 3600, computedT() * 1.15));
+
+/* ------------------------------------------------------------ terrain */
+function mulberry(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function buildTerrain() {
+  const K = 0.6, W = S.MAP.w, H = S.MAP.h;
+  const c = document.createElement('canvas');
+  c.width = Math.round(W * K); c.height = Math.round(H * K);
+  const g = c.getContext('2d');
+  g.scale(K, K);
+  const rnd = mulberry(7);
+
+  const base = g.createLinearGradient(0, 0, 0, H);
+  base.addColorStop(0, '#d6c79a'); base.addColorStop(1, '#cbb787');
+  g.fillStyle = base; g.fillRect(0, 0, W, H);
+  // Soft patches: stubble fields, dry grass, bare earth.
+  for (let i = 0; i < 700; i++) {
+    const x = rnd() * W, y = rnd() * H, r = 40 + rnd() * 170;
+    const gr = g.createRadialGradient(x, y, 0, x, y, r);
+    const col = rnd() < 0.5 ? '160,138,80' : rnd() < 0.5 ? '235,224,186' : '150,150,90';
+    gr.addColorStop(0, `rgba(${col},${0.05 + rnd() * 0.06})`); gr.addColorStop(1, `rgba(${col},0)`);
+    g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // Field strips
+  g.strokeStyle = 'rgba(120,100,55,0.07)'; g.lineWidth = 3;
+  for (let i = 0; i < 26; i++) {
+    const x = rnd() * W, y = rnd() * H, len = 200 + rnd() * 400, ang = (rnd() - 0.5) * 0.5, n = 4 + (rnd() * 6) | 0;
+    for (let k = 0; k < n; k++) { g.beginPath(); g.moveTo(x, y + k * 22); g.lineTo(x + Math.cos(ang) * len, y + k * 22 + Math.sin(ang) * len); g.stroke(); }
+  }
+
+  // Hill of Cannae, south-west
+  const hx = battle.riverX(2620) + 430, hy = 2640;
+  for (let i = 5; i >= 1; i--) {
+    g.beginPath(); g.ellipse(hx, hy, 90 + i * 70, 60 + i * 45, -0.3, 0, Math.PI * 2);
+    g.fillStyle = 'rgba(130,105,60,0.07)'; g.fill();
+    g.strokeStyle = 'rgba(100,78,40,0.22)'; g.lineWidth = 3; g.stroke();
+  }
+  g.fillStyle = '#6b5434'; g.fillRect(hx - 30, hy - 22, 60, 44);
+  g.fillStyle = '#8a7350';
+  for (let i = 0; i < 6; i++) g.fillRect(hx - 24 + (i % 3) * 18, hy - 16 + ((i / 3) | 0) * 18, 12, 12);
+
+  // Camps
+  const camp = (cx, cy, w, h, col) => {
+    g.save(); g.setLineDash([10, 6]); g.strokeStyle = col; g.lineWidth = 6; g.strokeRect(cx - w / 2, cy - h / 2, w, h); g.restore();
+    g.fillStyle = col; g.globalAlpha = 0.35;
+    for (let yy = cy - h / 2 + 24; yy < cy + h / 2 - 14; yy += 26) for (let xx = cx - w / 2 + 22; xx < cx + w / 2 - 14; xx += 30) g.fillRect(xx, yy, 14, 10);
+    g.globalAlpha = 1;
+  };
+  camp(battle.geo.romanCamp.x, battle.geo.romanCamp.y, 380, 230, '#7a3a2a');
+  camp(battle.geo.carthCamp.x, battle.geo.carthCamp.y, 340, 210, '#2f4a74');
+
+  // The Aufidus
+  const pts = [];
+  for (let y = -120; y <= H + 120; y += 20) pts.push([battle.riverX(y), y]);
+  g.beginPath(); g.moveTo(-50, -120);
+  for (const [x, y] of pts) g.lineTo(x - 40, y);
+  g.lineTo(-50, H + 120); g.closePath();
+  g.fillStyle = 'rgba(150,160,100,0.25)'; g.fill(); // greener far bank
+  const stroke = (w, col) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x - 40, y) : g.moveTo(x - 40, y))); g.lineWidth = w; g.strokeStyle = col; g.lineJoin = 'round'; g.stroke(); };
+  stroke(130, 'rgba(140,150,100,0.55)');
+  stroke(84, '#7aa3bd');
+  stroke(60, '#6a96b3');
+  stroke(14, 'rgba(190,215,230,0.45)');
+  // reeds and trees along the bank
+  g.fillStyle = 'rgba(70,90,45,0.5)';
+  for (let i = 0; i < 260; i++) { const y = rnd() * H, x = battle.riverX(y) - 40 + (rnd() < 0.5 ? -1 : 1) * (55 + rnd() * 50); g.beginPath(); g.arc(x, y, 6 + rnd() * 9, 0, Math.PI * 2); g.fill(); }
+  return c;
+}
+
+/* ------------------------------------------------------------ view */
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = mapCanvas.getBoundingClientRect();
+  mapCanvas.width = Math.max(1, Math.round(r.width * dpr));
+  mapCanvas.height = Math.max(1, Math.round(r.height * dpr));
+  const cr = chartCanvas.getBoundingClientRect();
+  chartCanvas.width = Math.max(1, Math.round(cr.width * dpr));
+  chartCanvas.height = Math.max(1, Math.round(cr.height * dpr));
+}
+function baseScale() {
+  const r = mapCanvas.getBoundingClientRect();
+  return Math.min(r.width / 3150, r.height / 2500);
+}
+const scale = () => baseScale() * cam.z;
+function toScreen(x, y) {
+  const r = mapCanvas.getBoundingClientRect(), s = scale();
+  return [(x - cam.x) * s + r.width / 2, (y - cam.y) * s + r.height / 2];
+}
+function toMap(sx, sy) {
+  const r = mapCanvas.getBoundingClientRect(), s = scale();
+  return [(sx - r.width / 2) / s + cam.x, (sy - r.height / 2) / s + cam.y];
+}
+function zoomAt(f, sx, sy) {
+  const [mx, my] = toMap(sx, sy);
+  cam.z = clamp(cam.z * f, 0.7, 6);
+  const [nx, ny] = toMap(sx, sy);
+  cam.x += mx - nx; cam.y += my - ny;
+  clampCam();
+}
+function clampCam() { cam.x = clamp(cam.x, 0, S.MAP.w); cam.y = clamp(cam.y, 0, S.MAP.h); }
+function resetView() { cam.x = 1900; cam.y = 1350; cam.z = 1; }
+
+/* ------------------------------------------------------------ drawing */
+function draw() {
+  const r = mapCanvas.getBoundingClientRect(), s = scale();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#2a2618'; ctx.fillRect(0, 0, mapCanvas.width, mapCanvas.height);
+  ctx.setTransform(dpr * s, 0, 0, dpr * s, dpr * (r.width / 2 - cam.x * s), dpr * (r.height / 2 - cam.y * s));
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(terrain, 0, 0, S.MAP.w, S.MAP.h);
+  const px = 1 / s; // one screen pixel in metres
+
+  const { i, j, a } = frameAt(play.t);
+  const F0 = battle.frames[i], F1 = battle.frames[j], ST = S.STRIDE;
+  const pos = new Array(units.length);
+  for (const u of units) {
+    const o = u.id * ST;
+    const st = a < 0.5 ? F0[o + 5] : F1[o + 5];
+    pos[u.id] = {
+      x: F0[o] + (F1[o] - F0[o]) * a,
+      y: F0[o + 1] + (F1[o + 1] - F0[o + 1]) * a,
+      f: F0[o + 2] + angDiff(F0[o + 2], F1[o + 2]) * a,
+      str: F0[o + 3] + (F1[o + 3] - F0[o + 3]) * a,
+      mor: F0[o + 4], st, tgt: F0[o + 6],
+    };
+  }
+
+  // destroyed blocks
+  ctx.strokeStyle = 'rgba(90,20,15,0.55)'; ctx.lineWidth = 2.2 * px;
+  ctx.beginPath();
+  for (const u of units) {
+    const p = pos[u.id];
+    if (p.st !== 3) continue;
+    const k = 9;
+    ctx.moveTo(p.x - k, p.y - k); ctx.lineTo(p.x + k, p.y + k); ctx.moveTo(p.x + k, p.y - k); ctx.lineTo(p.x - k, p.y + k);
+  }
+  ctx.stroke();
+
+  // movement paths
+  if (showTrails) {
+    updateTrails();
+    for (const g of TRAIL_GROUPS) {
+      const tr = trails[g]; if (!tr.length) continue;
+      const upto = Math.min(i, tr.length - 1), from = Math.max(0, upto - TRAIL_WINDOW);
+      ctx.save(); ctx.setLineDash([10 * px, 7 * px]); ctx.lineWidth = 2 * px; ctx.strokeStyle = STYLE[g].edge; ctx.globalAlpha = 0.7;
+      ctx.beginPath();
+      let started = false;
+      for (let k = from - (from % 3); k <= upto; k += 3) {
+        const p = tr[k]; if (!p) { started = false; continue; }
+        if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke(); ctx.restore();
+    }
+  }
+
+  // ranged fire
+  ctx.save(); ctx.setLineDash([4 * px, 6 * px]); ctx.lineWidth = 1.2 * px;
+  for (const u of units) {
+    const p = pos[u.id];
+    if (p.st !== 1 || p.tgt < 0) continue;
+    const q = pos[p.tgt]; if (!q || q.st > 2) continue;
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d <= u.r + units[p.tgt].r + 14) continue;
+    ctx.strokeStyle = u.side === 'R' ? 'rgba(120,25,15,0.55)' : 'rgba(20,45,95,0.55)';
+    ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+  }
+  ctx.restore();
+
+  // units: fleeing first, then the rest
+  for (const pass of [0, 1]) {
+    for (const u of units) {
+      const p = pos[u.id];
+      if (p.st >= 3) continue;
+      const rout = p.st === 2;
+      if ((pass === 0) !== rout) continue;
+      const sh = SHAPE[u.type], frac = clamp(p.str / u.max, 0, 1);
+      const depth = sh.d * (0.4 + 0.6 * frac), front = sh.f;
+      ctx.save();
+      ctx.translate(p.x, p.y); ctx.rotate(p.f);
+      ctx.globalAlpha = rout ? 0.42 : 1;
+      ctx.fillStyle = u.style.fill; ctx.strokeStyle = u.style.edge; ctx.lineWidth = 1.3 * px;
+      ctx.beginPath();
+      if (u.type === 'HC' || u.type === 'LC') {
+        // cavalry: rounded wedge
+        ctx.moveTo(-depth / 2, -front / 2);
+        ctx.lineTo(depth / 2 - 4, -front / 2);
+        ctx.quadraticCurveTo(depth / 2 + 6, 0, depth / 2 - 4, front / 2);
+        ctx.lineTo(-depth / 2, front / 2);
+        ctx.closePath();
+      } else ctx.rect(-depth / 2, -front / 2, depth, front);
+      if (u.type === 'LI' || u.type === 'LC') ctx.globalAlpha *= 0.85;
+      ctx.fill();
+      if (rout) ctx.setLineDash([4 * px, 3 * px]);
+      ctx.stroke();
+      if (!rout) {
+        ctx.strokeStyle = u.style.front; ctx.lineWidth = 2.4 * px; ctx.setLineDash([]);
+        ctx.beginPath(); ctx.moveTo(depth / 2 - 1.2 * px, -front / 2 + 2); ctx.lineTo(depth / 2 - 1.2 * px, front / 2 - 2); ctx.stroke();
+      }
+      if (u.id === hoverId) {
+        ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2.5 * px;
+        ctx.strokeRect(-depth / 2 - 4 * px, -front / 2 - 4 * px, depth + 8 * px, front + 8 * px);
+      }
+      ctx.restore();
+    }
+  }
+
+  // melee sparks
+  const tt = performance.now() / 1000;
+  for (const u of units) {
+    const p = pos[u.id];
+    if (p.st !== 1 || p.tgt < 0) continue;
+    const q = pos[p.tgt]; if (!q || q.st > 2) continue;
+    if (Math.hypot(q.x - p.x, q.y - p.y) > u.r + units[p.tgt].r + 14) continue;
+    const fl = (Math.sin(tt * 9 + u.id * 1.7) + 1) / 2;
+    const mx = (p.x + q.x) / 2, my = (p.y + q.y) / 2;
+    ctx.fillStyle = `rgba(255,${200 + fl * 40},${110 + fl * 60},${0.35 + fl * 0.5})`;
+    ctx.beginPath(); ctx.arc(mx, my, (2.2 + fl * 2) * px * Math.max(1, cam.z * 0.7), 0, Math.PI * 2); ctx.fill();
+  }
+
+  // screen-space overlays
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (showTrails) {
+    for (const g of TRAIL_GROUPS) {
+      const tr = trails[g]; const upto = Math.min(i, tr.length - 1);
+      let last = null, prev = null;
+      for (let k = upto; k >= 0 && (!last || !prev); k -= 3) { const p = tr[k]; if (!p) continue; if (!last) last = p; else if (Math.hypot(p.x - last.x, p.y - last.y) > 30) prev = p; }
+      if (!last || !prev) continue;
+      const [ax, ay] = toScreen(last.x, last.y), [bx, by] = toScreen(prev.x, prev.y);
+      const ang = Math.atan2(ay - by, ax - bx);
+      ctx.fillStyle = STYLE[g].edge; ctx.globalAlpha = 0.85;
+      ctx.beginPath(); ctx.moveTo(ax + Math.cos(ang) * 8, ay + Math.sin(ang) * 8);
+      ctx.lineTo(ax + Math.cos(ang + 2.5) * 8, ay + Math.sin(ang + 2.5) * 8);
+      ctx.lineTo(ax + Math.cos(ang - 2.5) * 8, ay + Math.sin(ang - 2.5) * 8); ctx.closePath(); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+  drawMapText(pos, r);
+}
+
+function halo(text, x, y, font, color, align) {
+  ctx.font = font; ctx.textAlign = align || 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(236,226,196,0.9)'; ctx.lineJoin = 'round';
+  ctx.strokeText(text, x, y); ctx.fillStyle = color; ctx.fillText(text, x, y);
+}
+function drawMapText(pos, r) {
+  // place names
+  const rx = battle.riverX(700) - 40;
+  let [x, y] = toScreen(rx, 700);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(-Math.PI / 2 + 0.05);
+  ctx.font = 'italic 600 13px Georgia, serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = 'rgba(30,60,85,0.9)'; ctx.fillText('A U F I D U S', 0, 0);
+  ctx.restore();
+  const hx = battle.riverX(2620) + 430;
+  [x, y] = toScreen(hx, 2640 + 60); halo('Cannae', x, y, '600 13px Georgia, serif', '#4b3a20');
+  [x, y] = toScreen(battle.geo.romanCamp.x, battle.geo.romanCamp.y + 140); halo('Roman camp', x, y, '12px Georgia, serif', '#6b2f22');
+  [x, y] = toScreen(battle.geo.carthCamp.x, battle.geo.carthCamp.y - 132); halo("Hannibal's camp", x, y, '12px Georgia, serif', '#26406a');
+
+  // group labels at the centre of each group
+  if (showLabels) {
+    const acc = {};
+    for (const u of units) {
+      const p = pos[u.id]; if (p.st > 1) continue;
+      const a = (acc[u.group] ||= { x: 0, y: 0, n: 0, side: u.side });
+      a.x += p.x; a.y += p.y; a.n++;
+    }
+    for (const g in acc) {
+      const a = acc[g]; if (!a.n) continue;
+      const [sx, sy] = toScreen(a.x / a.n, a.y / a.n);
+      const off = g === 'legions' ? 0 : a.side === 'R' ? -22 : 22;
+      halo(LABELS[g], sx, sy + off, '600 11.5px system-ui, sans-serif', a.side === 'R' ? '#5a120c' : '#0f2550');
+    }
+  }
+
+  // compass and scale bar
+  const W = r.width, H = r.height;
+  ctx.fillStyle = 'rgba(16,18,23,0.75)';
+  ctx.beginPath(); ctx.arc(W - 30, H - 34, 18, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#e8e6e1';
+  ctx.beginPath(); ctx.moveTo(W - 30, H - 48); ctx.lineTo(W - 25, H - 32); ctx.lineTo(W - 35, H - 32); ctx.closePath(); ctx.fill();
+  ctx.font = '600 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('N', W - 30, H - 24);
+  const s = scale(), len = 500 * s;
+  ctx.fillStyle = 'rgba(16,18,23,0.75)'; ctx.fillRect(10, H - 34, len + 44, 24);
+  ctx.fillStyle = '#e8e6e1'; ctx.fillRect(18, H - 22, len, 3);
+  ctx.fillRect(18, H - 27, 1.5, 10); ctx.fillRect(18 + len - 1.5, H - 27, 1.5, 10);
+  ctx.textAlign = 'left'; ctx.font = '11px system-ui'; ctx.fillText('500 m', 22 + len, H - 21);
+}
+
+/* ------------------------------------------------------------- chart */
+const chart = { padL: 34, padR: 70, padT: 8, padB: 20, hoverT: null };
+function drawChart() {
+  const w = chartCanvas.width / dpr, h = chartCanvas.height / dpr;
+  cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cctx.clearRect(0, 0, w, h);
+  const span = timelineSpan(), ser = battle.series;
+  const maxY = Math.ceil(Math.max(battle.initSide.R, battle.initSide.C) / 20000) * 20000;
+  const X = (t) => chart.padL + (t / span) * (w - chart.padL - chart.padR);
+  const Y = (v) => chart.padT + (1 - v / maxY) * (h - chart.padT - chart.padB);
+
+  cctx.font = '11px system-ui'; cctx.fillStyle = '#9aa0aa'; cctx.textBaseline = 'middle'; cctx.textAlign = 'right';
+  cctx.strokeStyle = '#2c313c'; cctx.lineWidth = 1;
+  for (let v = 0; v <= maxY; v += 20000) {
+    const y = Math.round(Y(v)) + 0.5;
+    cctx.beginPath(); cctx.moveTo(chart.padL, y); cctx.lineTo(w - chart.padR, y); cctx.stroke();
+    cctx.fillText(v ? `${v / 1000}k` : '0', chart.padL - 6, y);
+  }
+  cctx.textAlign = 'center'; cctx.textBaseline = 'top';
+  const stepT = span > 3 * 3600 ? 3600 : 1800;
+  for (let t = 0; t <= span; t += stepT) cctx.fillText(fmtClock(t), X(t), h - chart.padB + 5);
+
+  // event ticks along the baseline
+  for (const e of battle.events) {
+    if (e.key === 'deploy') continue;
+    cctx.fillStyle = e.t <= play.t ? '#d6b25e' : '#596070';
+    cctx.fillRect(X(e.t) - 1, Y(0) - 5, 2, 5);
+  }
+
+  const step = Math.max(1, Math.floor(ser.length / (w - chart.padL - chart.padR)));
+  const line = (key, color) => {
+    cctx.strokeStyle = color; cctx.lineWidth = 2; cctx.lineJoin = 'round'; cctx.beginPath();
+    for (let k = 0; k < ser.length; k += step) { const p = ser[k]; k ? cctx.lineTo(X(p.t), Y(p[key])) : cctx.moveTo(X(p.t), Y(p[key])); }
+    const last = ser[ser.length - 1]; cctx.lineTo(X(last.t), Y(last[key]));
+    // the part still to come is drawn faintly
+    cctx.globalAlpha = 0.28; cctx.stroke(); cctx.globalAlpha = 1;
+    cctx.save(); cctx.beginPath(); cctx.rect(0, 0, X(play.t), h); cctx.clip();
+    cctx.beginPath();
+    for (let k = 0; k < ser.length; k += step) { const p = ser[k]; k ? cctx.lineTo(X(p.t), Y(p[key])) : cctx.moveTo(X(p.t), Y(p[key])); }
+    cctx.lineTo(X(last.t), Y(last[key]));
+    cctx.stroke(); cctx.restore();
+    return last;
+  };
+  const lr = line('okR', '#e05a4f'), lc = line('okC', '#5b93e0');
+  // direct labels at the line ends (text in text colour, with a swatch)
+  cctx.textBaseline = 'middle'; cctx.textAlign = 'left'; cctx.font = '11.5px system-ui';
+  let yr = Y(lr.okR), yc = Y(lc.okC);
+  if (Math.abs(yr - yc) < 13) { const m = (yr + yc) / 2; if (yr <= yc) { yr = m - 7; yc = m + 7; } else { yr = m + 7; yc = m - 7; } }
+  const lx = X(lr.t) + 6;
+  cctx.fillStyle = '#e05a4f'; cctx.fillRect(lx, yr - 1.5, 8, 3);
+  cctx.fillStyle = '#5b93e0'; cctx.fillRect(lx, yc - 1.5, 8, 3);
+  cctx.fillStyle = '#e8e6e1'; cctx.fillText('Rome', lx + 12, yr); cctx.fillText('Carthage', lx + 12, yc);
+
+  // playhead
+  const ph = X(play.t);
+  cctx.strokeStyle = '#d6b25e'; cctx.setLineDash([3, 3]); cctx.beginPath(); cctx.moveTo(ph, chart.padT); cctx.lineTo(ph, Y(0)); cctx.stroke(); cctx.setLineDash([]);
+
+  // hover crosshair + tooltip
+  const tip = $('chartTip');
+  if (chart.hoverT != null && chart.hoverT <= computedT()) {
+    const { i } = frameAt(chart.hoverT), p = ser[i], hx = X(p.t);
+    cctx.strokeStyle = '#9aa0aa'; cctx.beginPath(); cctx.moveTo(hx, chart.padT); cctx.lineTo(hx, Y(0)); cctx.stroke();
+    for (const [v, c] of [[p.okR, '#e05a4f'], [p.okC, '#5b93e0']]) {
+      cctx.fillStyle = c; cctx.strokeStyle = '#181b22'; cctx.lineWidth = 2;
+      cctx.beginPath(); cctx.arc(hx, Y(v), 4.5, 0, Math.PI * 2); cctx.fill(); cctx.stroke();
+    }
+    tip.style.display = 'block';
+    tip.innerHTML = `<b>${fmtClock(p.t)}</b> into the battle<br><span style="color:#e05a4f">■</span> Rome ${fmt(p.okR)}<br><span style="color:#5b93e0">■</span> Carthage ${fmt(p.okC)}`;
+    const tw = tip.offsetWidth;
+    tip.style.left = `${clamp(hx + 10, 0, w - tw)}px`; tip.style.top = '4px';
+  } else tip.style.display = 'none';
+}
+function chartTimeFromEvent(ev) {
+  const r = chartCanvas.getBoundingClientRect();
+  const t = ((ev.clientX - r.left - chart.padL) / (r.width - chart.padL - chart.padR)) * timelineSpan();
+  return clamp(t, 0, computedT());
+}
+
+/* --------------------------------------------------------------- UI */
+function updatePanel() {
+  const { i } = frameAt(play.t), p = battle.series[i];
+  $('rOk').textContent = fmt(p.okR); $('rRout').textContent = fmt(p.routR); $('rKilled').textContent = fmt(p.killedR); $('rEsc').textContent = fmt(p.escR);
+  $('cOk').textContent = fmt(p.okC); $('cRout').textContent = fmt(p.routC); $('cKilled').textContent = fmt(p.killedC); $('cEsc').textContent = fmt(p.escC);
+}
+
+function currentEvent() {
+  let cur = battle.events[0];
+  if (play.t < 20) return cur; // let the deployment caption be read first
+  for (const e of battle.events) if (e.t <= play.t) cur = e;
+  return cur;
+}
+function updateCaption() {
+  const e = currentEvent();
+  $('capWhen').textContent = play.t < 1 ? 'Before the battle' : `${fmtClock(play.t)} into the battle`;
+  if (e.key !== lastCaptionKey) {
+    lastCaptionKey = e.key;
+    $('capTitle').textContent = e.title;
+    $('capText').textContent = e.text;
+    const c = $('caption'); c.classList.remove('flash'); void c.offsetWidth; c.classList.add('flash');
+    renderMoments(false);
+  }
+}
+
+let momentsCount = -1;
+function renderMoments(force) {
+  const ol = $('moments');
+  if (force || battle.events.length !== momentsCount) {
+    momentsCount = battle.events.length;
+    ol.innerHTML = '';
+    for (const e of battle.events) {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.innerHTML = `<span class="t">${fmtClock(e.t)}</span><span>${e.title}</span>`;
+      b.addEventListener('click', () => { seek(e.t + 0.01); });
+      li.appendChild(b); li.dataset.t = e.t; li.dataset.key = e.key;
+      ol.appendChild(li);
+    }
+  }
+  const cur = currentEvent();
+  for (const li of ol.children) {
+    li.classList.toggle('past', +li.dataset.t <= play.t);
+    li.classList.toggle('current', li.dataset.key === cur.key);
+  }
+}
+
+function renderTimeline() {
+  const span = timelineSpan(), ct = computedT();
+  $('tlComputed').style.width = `${(ct / span) * 100}%`;
+  $('tlPlayed').style.width = `${(play.t / span) * 100}%`;
+  $('tlThumb').style.left = `${(play.t / span) * 100}%`;
+  const tl = $('timeline');
+  tl.setAttribute('aria-valuemax', Math.round(span)); tl.setAttribute('aria-valuenow', Math.round(play.t));
+  tl.setAttribute('aria-valuetext', `${fmtClock(play.t)} into the battle`);
+  const marks = $('tlMarks');
+  const want = battle.events.filter((e) => e.key !== 'deploy');
+  if (marks.childElementCount !== want.length || marks.dataset.span !== String(Math.round(span))) {
+    marks.dataset.span = String(Math.round(span));
+    marks.innerHTML = '';
+    for (const e of want) {
+      const m = document.createElement('div');
+      m.className = 'mark'; m.style.left = `${(e.t / span) * 100}%`; m.title = `${fmtClock(e.t)}: ${e.title}`; m.dataset.t = e.t;
+      marks.appendChild(m);
+    }
+  }
+  for (const m of marks.children) m.classList.toggle('past', +m.dataset.t <= play.t);
+  $('clock').textContent = fmtClock(play.t);
+  $('computing').textContent = battle.done ? `Battle over at ${fmtClock(ct)}` : `Simulating… ${fmtClock(ct)}`;
+}
+
+function showResult() {
+  const r = battle.result;
+  if (!r || play.t < computedT() - 0.5) { $('resultCard').hidden = true; return; }
+  if (!$('resultCard').hidden) return;
+  $('resultCard').hidden = false;
+  $('verdict').textContent = r.winner === 'C' ? 'Carthaginian victory: the Roman army is destroyed.' : r.winner === 'R' ? 'Roman victory: Hannibal\'s army breaks.' : 'No decision: both armies leave the field.';
+  const rows = [
+    ['Roman dead', r.romanKilled, HISTORY.romanKilled],
+    ['Roman escaped', r.romanEscaped, HISTORY.romanEscaped],
+    ['Romans trapped / captured', r.romanTrapped + r.romanStanding, HISTORY.romanTrapped],
+    ['Carthaginian dead', r.carthKilled, HISTORY.carthKilled],
+  ];
+  $('resultBody').innerHTML = rows.map(([a, b, c]) => `<tr><td>${a}</td><td>${fmt(b)}</td><td>${c}</td></tr>`).join('');
+}
+
+function updatePlayButton() {
+  const b = $('playBtn');
+  b.textContent = play.playing ? '❚❚' : '▶';
+  b.setAttribute('aria-label', play.playing ? 'Pause' : 'Play');
+  $('start').hidden = play.started;
+}
+function setPlaying(v) {
+  play.started = true;
+  if (v && battle.done && play.t >= computedT() - 0.5) play.t = 0;
+  play.playing = v;
+  updatePlayButton();
+}
+function seek(t) {
+  play.started = true;
+  play.t = clamp(t, 0, computedT());
+  updatePlayButton();
+}
+
+function buildKeys() {
+  const sides = [['Rome', ['legions', 'velites', 'romCav', 'alliedCav']], ['Carthage', ['centre', 'afrL', 'lights', 'hasdrubal', 'numidians']]];
+  const desc = {
+    legions: 'Legions: Roman and allied heavy infantry', velites: 'Velites: light skirmishers', romCav: 'Roman cavalry (Paullus), by the river', alliedCav: 'Allied cavalry (Varro), on the open flank',
+    centre: 'Gauls (darker) and Spaniards (lighter)', afrL: 'African veteran infantry', lights: 'Balearic slingers and light spearmen', hasdrubal: "Hasdrubal's heavy cavalry", numidians: 'Numidian light cavalry',
+  };
+  const html = [];
+  for (const [side, gs] of sides) {
+    html.push(`<div class="side">${side}</div>`);
+    for (const g of gs) {
+      const st = STYLE[g], type = S.GROUPS[g].type, cav = type === 'HC' || type === 'LC', light = type === 'LI' || type === 'LC';
+      const shape = cav
+        ? `<path d="M3 4 H17 Q24 10 17 16 H3 Z" fill="${st.fill}" stroke="${st.edge}" ${light ? 'opacity=".85"' : ''}/><path d="M17.5 5.5 Q22.5 10 17.5 14.5" stroke="${st.front}" stroke-width="1.6" fill="none"/>`
+        : `<rect x="4" y="${light ? 7 : 4}" width="16" height="${light ? 6 : 12}" fill="${st.fill}" stroke="${st.edge}"/><line x1="20" y1="${light ? 7 : 4}" x2="20" y2="${light ? 13 : 16}" stroke="${st.front}" stroke-width="1.8" transform="translate(-1 0)"/>`;
+      html.push(`<svg width="26" height="20" viewBox="0 0 26 20" aria-hidden="true">${shape}</svg><span>${desc[g]}</span>`);
+    }
+  }
+  $('keys').innerHTML = html.join('');
+}
+
+/* ------------------------------------------------------------ events */
+$('startBtn').addEventListener('click', () => setPlaying(true));
+$('playBtn').addEventListener('click', () => setPlaying(!play.playing));
+$('restartBtn').addEventListener('click', () => { play.t = 0; play.started = true; updatePlayButton(); });
+$('speed').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  play.speed = +b.dataset.s;
+  for (const x of $('speed').children) x.setAttribute('aria-pressed', String(x === b));
+});
+$('zoomIn').addEventListener('click', () => { const r = mapCanvas.getBoundingClientRect(); zoomAt(1.3, r.width / 2, r.height / 2); });
+$('zoomOut').addEventListener('click', () => { const r = mapCanvas.getBoundingClientRect(); zoomAt(1 / 1.3, r.width / 2, r.height / 2); });
+$('zoomReset').addEventListener('click', resetView);
+$('tLabels').addEventListener('click', (e) => { showLabels = !showLabels; e.currentTarget.setAttribute('aria-pressed', String(showLabels)); });
+$('tTrails').addEventListener('click', (e) => { showTrails = !showTrails; e.currentTarget.setAttribute('aria-pressed', String(showTrails)); });
+
+// map: zoom, pan, hover
+const pointers = new Map();
+let drag = null, pinch = null;
+mapCanvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const r = mapCanvas.getBoundingClientRect();
+  zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+mapCanvas.addEventListener('pointerdown', (e) => {
+  mapCanvas.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1) drag = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y, moved: false };
+  else if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: cam.z };
+    drag = null;
+  }
+});
+mapCanvas.addEventListener('pointermove', (e) => {
+  const r = mapCanvas.getBoundingClientRect();
+  mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+    zoomAt((pinch.z * d) / pinch.d / cam.z, mx, my);
+  } else if (drag) {
+    const s = scale();
+    if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 3) { drag.moved = true; mapCanvas.classList.add('dragging'); }
+    cam.x = drag.cx - (e.clientX - drag.x) / s; cam.y = drag.cy - (e.clientY - drag.y) / s;
+    clampCam();
+  }
+});
+const endPointer = (e) => {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinch = null;
+  if (pointers.size === 0) { drag = null; mapCanvas.classList.remove('dragging'); }
+};
+mapCanvas.addEventListener('pointerup', endPointer);
+mapCanvas.addEventListener('pointercancel', endPointer);
+mapCanvas.addEventListener('pointerleave', () => { mouse = null; });
+mapCanvas.addEventListener('dblclick', resetView);
+
+function updateHover() {
+  const tip = $('tooltip');
+  hoverId = -1;
+  if (!mouse || drag?.moved || pinch) { tip.style.display = 'none'; return; }
+  const [mx, my] = toMap(mouse.x, mouse.y);
+  const { i } = frameAt(play.t), f = battle.frames[i], ST = S.STRIDE;
+  let best = -1, bd = Math.max(32, 12 / scale());
+  for (const u of units) {
+    const o = u.id * ST;
+    if (f[o + 5] > 2) continue;
+    const d = Math.hypot(f[o] - mx, f[o + 1] - my);
+    if (d < bd) { bd = d; best = u.id; }
+  }
+  if (best < 0) { tip.style.display = 'none'; return; }
+  hoverId = best;
+  const u = units[best], o = best * ST;
+  const st = f[o + 5], str = f[o + 3], mor = f[o + 4];
+  const g = S.GROUPS[u.group];
+  const status = st === 2 ? 'Fleeing' : st === 1 ? 'Fighting' : 'In formation';
+  tip.innerHTML = `<b>${u.name}</b><div class="sub">${g.desc} · ${S.TYPES[u.type].name.toLowerCase()}</div>
+    <div class="row"><span>Men</span><span>${fmt(str)} of ${fmt(u.max)}</span></div><div class="meter"><i style="width:${(str / u.max) * 100}%"></i></div>
+    <div class="row"><span>Morale</span><span>${Math.round(mor * 100)}%</span></div><div class="meter"><i style="width:${mor * 100}%;background:${mor < 0.3 ? '#e05a4f' : '#d6b25e'}"></i></div>
+    <div class="row"><span>Status</span><span>${status}</span></div>`;
+  tip.style.display = 'block';
+  const wrap = $('mapWrap').getBoundingClientRect();
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  tip.style.left = `${clamp(mouse.x + 14, 4, wrap.width - tw - 4)}px`;
+  tip.style.top = `${clamp(mouse.y + 14, 4, wrap.height - th - 4)}px`;
+}
+
+// timeline scrubbing
+const tl = $('timeline');
+let scrubbing = false;
+const tlSeek = (e) => { const r = tl.getBoundingClientRect(); seek(((e.clientX - r.left) / r.width) * timelineSpan()); };
+tl.addEventListener('pointerdown', (e) => { scrubbing = true; tl.setPointerCapture(e.pointerId); tlSeek(e); });
+tl.addEventListener('pointermove', (e) => { if (scrubbing) tlSeek(e); });
+tl.addEventListener('pointerup', () => { scrubbing = false; });
+tl.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowRight') { seek(play.t + 300); e.preventDefault(); e.stopPropagation(); }
+  if (e.key === 'ArrowLeft') { seek(play.t - 300); e.preventDefault(); e.stopPropagation(); }
+});
+
+chartCanvas.addEventListener('pointermove', (e) => { chart.hoverT = chartTimeFromEvent(e); });
+chartCanvas.addEventListener('pointerleave', () => { chart.hoverT = null; });
+chartCanvas.addEventListener('click', (e) => seek(chartTimeFromEvent(e)));
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, select, textarea')) return;
+  if (e.key === ' ' && !e.target.closest('button')) { setPlaying(!play.playing); e.preventDefault(); }
+  else if (e.key === 'r' || e.key === 'R') { play.t = 0; play.started = true; updatePlayButton(); }
+  else if (e.key === 'ArrowRight') seek(play.t + 300);
+  else if (e.key === 'ArrowLeft') seek(play.t - 300);
+});
+
+// what-if form
+$('whatif').addEventListener('input', updateOutputs);
+$('whatif').addEventListener('submit', (e) => { e.preventDefault(); newBattle(readForm(), true); play.started = true; updatePlayButton(); });
+$('histBtn').addEventListener('click', () => { writeForm(Object.assign({}, S.DEFAULTS)); newBattle(readForm(), true); play.started = true; updatePlayButton(); });
+$('newSeed').addEventListener('click', () => { $('fSeed').value = 1 + Math.floor(Math.random() * 99999); updateOutputs(); });
+
+/* -------------------------------------------------------------- loop */
+let lastFrame = performance.now(), chartTick = 0;
+function frame(now) {
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  lastFrame = now;
+  computeSome(play.playing ? 10 : 6);
+  if (play.playing) {
+    play.t += dt * play.speed;
+    const ct = computedT();
+    if (play.t >= ct) { play.t = ct; if (battle.done) { play.playing = false; updatePlayButton(); } }
+  }
+  updateHover();
+  draw();
+  if ((chartTick++ & 1) === 0 || chart.hoverT != null) drawChart();
+  updatePanel();
+  updateCaption();
+  renderTimeline();
+  renderMoments(false);
+  showResult();
+  requestAnimationFrame(frame);
+}
+
+new ResizeObserver(() => { resize(); }).observe($('mapWrap'));
+new ResizeObserver(() => { resize(); }).observe(chartCanvas);
+window.addEventListener('hashchange', () => { const p = paramsFromHash(); writeForm(p); newBattle(p, play.started); });
+
+buildKeys();
+const initial = paramsFromHash();
+writeForm(initial);
+newBattle(initial, false);
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
