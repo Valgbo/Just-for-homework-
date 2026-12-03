@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Battle of Cannae</title>
+<meta name="description" content="A 3D replay of the Battle of Cannae, 216 BC: Hannibal's double envelopment of the Roman army.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;700&family=Alegreya+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* One visual world: a sunlit Apulian plain seen through bronze-and-umber glass.
+   Roman red and Carthaginian blue are the only working colours. */
+:root {
+  color-scheme: dark;
+  --glass: rgba(30, 21, 13, 0.72);
+  --glass-hi: rgba(48, 34, 21, 0.85);
+  --edge: rgba(236, 206, 150, 0.22);
+  --ink: #f4e9d2;
+  --ink-2: #cdbb98;
+  --bronze: #d8a85a;
+  --rome: #d0402f;
+  --carthage: #4f86d0;
+  --gut: max(16px, env(safe-area-inset-left, 0px));
+  --gut-r: max(16px, env(safe-area-inset-right, 0px));
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #e9d2ad; }
+body { color: var(--ink); font: 16px/1.5 'Alegreya Sans', system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+#scene { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--bronze); outline-offset: 2px; }
+
+.card { background: var(--glass); border: 1px solid var(--edge); border-radius: 14px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 6px 24px rgba(20, 12, 4, 0.25); }
+
+/* top: caption + strength */
+.hud { position: fixed; top: max(16px, env(safe-area-inset-top, 0px)); left: var(--gut); right: var(--gut-r); display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; pointer-events: none; z-index: 3; }
+.hud > * { pointer-events: auto; }
+#caption { width: min(440px, 100%); padding: 16px 20px 18px; }
+#caption .no { color: var(--bronze); font-size: 14px; font-weight: 500; }
+#caption h1 { font: 700 26px/1.1 'Cinzel', Georgia, serif; letter-spacing: -0.01em; margin: 4px 0 8px; }
+#caption p { margin: 0; color: var(--ink-2); font-size: 16px; line-height: 1.45; }
+#caption.fresh { animation: rise 0.7s ease both; }
+@keyframes rise { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+
+#strength { width: 236px; padding: 14px 16px; display: grid; gap: 12px; }
+.side { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 2px 10px; }
+.side b { font: 700 15px 'Cinzel', Georgia, serif; display: flex; align-items: center; gap: 8px; }
+.side b::before { content: ''; width: 10px; height: 10px; border-radius: 2px; background: var(--c); }
+.side .num { font: 700 20px 'Alegreya Sans', sans-serif; font-variant-numeric: tabular-nums; }
+.side .meta { grid-column: 1 / -1; color: var(--ink-2); font-size: 14px; display: flex; justify-content: space-between; }
+.side .meta strong { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+.bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 100%; background: var(--c); transition: width 0.3s linear; }
+.rome { --c: var(--rome); }
+.carthage { --c: var(--carthage); }
+
+/* bottom: controls */
+#bar { position: fixed; left: var(--gut); right: var(--gut-r); bottom: max(16px, env(safe-area-inset-bottom, 0px)); z-index: 3; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; align-items: center; gap: 14px; padding: 10px 14px; }
+#play { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--bronze); color: #2a1a0b; display: grid; place-items: center; }
+#play:hover { background: #e7bb72; }
+#play svg { width: 18px; height: 18px; }
+#play .pause, #play.playing .playi { display: none; }
+#play.playing .pause { display: block; }
+#clock { font-variant-numeric: tabular-nums; color: var(--ink-2); font-size: 14px; white-space: nowrap; }
+.track { position: relative; height: 44px; display: flex; align-items: center; }
+#scrub { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 3px; margin: 0; background: linear-gradient(to right, var(--bronze) var(--p, 0%), rgba(255, 255, 255, 0.16) var(--p, 0%)); }
+#scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); border: 3px solid var(--bronze); }
+#scrub::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--ink); border: 3px solid var(--bronze); }
+#marks { position: absolute; left: 9px; right: 9px; top: -6px; height: 0; }
+.mark { position: absolute; transform: translateX(-50%); width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1px solid var(--edge); background: var(--glass-hi); color: var(--ink-2); font-size: 12px; font-weight: 700; line-height: 20px; }
+.mark.on { color: #2a1a0b; background: var(--bronze); border-color: var(--bronze); }
+.mark:hover { color: var(--ink); border-color: var(--bronze); }
+.mark.on:hover { color: #2a1a0b; }
+#speeds { display: flex; gap: 2px; background: rgba(255, 255, 255, 0.07); border-radius: 9px; padding: 3px; }
+#speeds button, .toggle { border: 0; background: transparent; padding: 0 10px; height: 36px; border-radius: 7px; color: var(--ink-2); font-size: 14px; font-weight: 500; white-space: nowrap; }
+#speeds button[aria-pressed="true"] { background: var(--glass-hi); color: var(--ink); }
+.toggle { border: 1px solid var(--edge); height: 38px; }
+.toggle[aria-pressed="true"] { color: var(--ink); border-color: rgba(216, 168, 90, 0.6); }
+#speeds button:hover, .toggle:hover { color: var(--ink); }
+
+/* banners over the formations */
+#labels { position: fixed; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+.lbl { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; transition: opacity 0.3s; will-change: transform; }
+.lbl b, .lbl span { white-space: nowrap; }
+.lbl b { font: 700 13px/1 'Cinzel', Georgia, serif; color: #fff; background: var(--c); padding: 6px 9px 5px; border-radius: 3px 3px 0 0; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25); }
+.lbl span { font-size: 13px; font-weight: 500; color: #2a1a0b; background: rgba(244, 233, 210, 0.92); padding: 2px 9px 3px; border-radius: 0 0 3px 3px; }
+.lbl::after { content: ''; width: 2px; height: 22px; background: linear-gradient(var(--c), transparent); }
+.lbl.carthage b { background: #2d5fa6; }
+
+/* intro */
+#intro { position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 24px var(--gut-r) 24px var(--gut); background: linear-gradient(180deg, rgba(25, 16, 8, 0.15), rgba(25, 16, 8, 0.6)); transition: opacity 0.7s ease; overflow-y: auto; }
+#intro.gone { opacity: 0; pointer-events: none; }
+.intro-card { width: min(560px, 100%); padding: 32px 32px 28px; }
+.intro-card .date { color: var(--bronze); font-weight: 500; font-size: 15px; }
+.intro-card h2 { font: 700 clamp(40px, 8vw, 60px)/1.02 'Cinzel', Georgia, serif; letter-spacing: -0.02em; margin: 6px 0 12px; }
+.intro-card p { margin: 0 0 18px; color: var(--ink-2); font-size: 17px; }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 20px; margin: 0 0 24px; padding: 16px 0 0; border-top: 1px solid var(--edge); }
+.legend h3 { font: 700 15px 'Cinzel', Georgia, serif; margin: 0 0 6px; color: var(--ink); }
+.legend ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 15px; }
+.legend li { display: flex; align-items: center; gap: 9px; color: var(--ink-2); }
+.legend i { flex: none; width: 14px; height: 14px; border-radius: 3px; background: var(--sw); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.2); }
+.start-row { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+#start { border: 0; border-radius: 10px; background: var(--bronze); color: #2a1a0b; font-weight: 700; font-size: 17px; height: 50px; padding: 0 26px; }
+#start:hover { background: #e7bb72; }
+.hint { color: var(--ink-2); font-size: 14px; }
+
+body:not(.ready) #start { opacity: 0.5; pointer-events: none; }
+
+@media (max-width: 900px) {
+  #bar { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "play track clock" "speeds speeds toggles"; row-gap: 6px; }
+  #play { grid-area: play; }
+  .track { grid-area: track; }
+  #clock { grid-area: clock; }
+  #speeds { grid-area: speeds; justify-self: start; }
+  .toggles { grid-area: toggles; justify-self: end; }
+}
+@media (max-width: 640px) {
+  .hud { flex-direction: column; gap: 8px; }
+  #caption { width: 100%; padding: 12px 14px 13px; }
+  #caption h1 { font-size: 20px; margin: 2px 0 4px; }
+  #caption p { font-size: 14px; line-height: 1.4; }
+  #strength { width: 100%; grid-template-columns: 1fr 1fr; padding: 10px 12px; gap: 14px; }
+  .side .num { font-size: 17px; }
+  .side .meta { font-size: 13px; }
+  #clock { display: none; }
+  #bar { grid-template-columns: auto auto minmax(0, 1fr); grid-template-areas: "track track track" "play speeds toggles"; padding: 6px 10px 10px; gap: 2px 10px; }
+  .track { margin: 0 4px; }
+  #speeds button { padding: 0 7px; font-size: 13px; }
+  .toggle { padding: 0 9px; font-size: 13px; }
+  .toggle .long { display: none; }
+  .lbl span { display: none; }
+  .lbl b { font-size: 11px; padding: 5px 7px 4px; border-radius: 3px; }
+  .intro-card { padding: 24px 20px 22px; }
+  .legend { grid-template-columns: 1fr; }
+}
+.toggles { display: flex; gap: 8px; }
+#cam::first-letter { text-transform: uppercase; }
+@media (prefers-reduced-motion: reduce) { #caption.fresh { animation: none; } #intro { transition: none; } }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<canvas id="scene" aria-label="3D view of the battlefield"></canvas>
+<div id="labels"></div>
+
+<div class="hud">
+  <section id="caption" class="card" aria-live="polite">
+    <div class="no">Phase <span id="ph-n">1</span> of 6</div>
+    <h1 id="ph-title">Deployment</h1>
+    <p id="ph-text"></p>
+  </section>
+  <section id="strength" class="card" aria-label="Strength of each army">
+    <div class="side rome">
+      <b>Rome</b><span class="num" id="rome-alive">76,000</span>
+      <div class="bar"><i id="rome-bar"></i></div>
+      <div class="meta">Fallen <strong id="rome-dead">0</strong></div>
+    </div>
+    <div class="side carthage">
+      <b>Carthage</b><span class="num" id="carthage-alive">50,000</span>
+      <div class="bar"><i id="carthage-bar"></i></div>
+      <div class="meta">Fallen <strong id="carthage-dead">0</strong></div>
+    </div>
+  </section>
+</div>
+
+<footer id="bar" class="card">
+  <button id="play" aria-label="Play">
+    <svg class="playi" viewBox="0 0 18 18" fill="currentColor"><path d="M4 2.5v13l11-6.5z"/></svg>
+    <svg class="pause" viewBox="0 0 18 18" fill="currentColor"><path d="M3.5 2.5h4v13h-4zM10.5 2.5h4v13h-4z"/></svg>
+  </button>
+  <span id="clock">0:00 / 3:06</span>
+  <div class="track">
+    <input id="scrub" type="range" min="0" max="186" step="0.05" value="0" aria-label="Battle timeline">
+    <div id="marks"></div>
+  </div>
+  <div id="speeds" role="group" aria-label="Playback speed">
+    <button data-s="0.5" aria-pressed="false">½×</button>
+    <button data-s="1" aria-pressed="true">1×</button>
+    <button data-s="2" aria-pressed="false">2×</button>
+    <button data-s="4" aria-pressed="false">4×</button>
+  </div>
+  <div class="toggles">
+    <button id="cam" class="toggle" aria-pressed="true"><span class="long">Cinematic </span>camera</button>
+    <button id="banners" class="toggle" aria-pressed="true">Banners</button>
+  </div>
+</footer>
+
+<div id="intro">
+  <div class="intro-card card">
+    <div class="date">2 August 216 BC · Apulia, southern Italy</div>
+    <h2>Cannae</h2>
+    <p>Hannibal’s army of 50,000 surrounds and destroys a Roman army half as large again. Watch the double envelopment unfold, with one figure for every fifteen men.</p>
+    <div class="legend">
+      <div>
+        <h3>Rome</h3>
+        <ul>
+          <li><i style="--sw:#b8291f"></i>Legions and allied infantry</li>
+          <li><i style="--sw:#c63b2f"></i>Roman and allied cavalry</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Carthage</h3>
+        <ul>
+          <li><i style="--sw:linear-gradient(135deg,#b9d8f2 50%,#eef3f6 50%)"></i>Gauls and Iberians</li>
+          <li><i style="--sw:#1d3a78"></i>African infantry, heavy cavalry</li>
+          <li><i style="--sw:#a9cdee"></i>Numidian light cavalry</li>
+        </ul>
+      </div>
+    </div>
+    <div class="start-row">
+      <button id="start">Watch the battle</button>
+      <span class="hint">Drag to look around · Space to pause · 1–6 jump to a phase</span>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
